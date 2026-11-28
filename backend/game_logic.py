@@ -19,12 +19,29 @@ from typing import Literal
 
 NeedName = Literal["hunger", "happiness", "energy"]
 Mood = Literal["happy", "sad", "sleepy", "hungry", "excited"]
-ActionName = Literal["feed", "play", "pet", "sleep"]
+ActionName = Literal["feed", "gift", "play", "pet", "sleep", "wake"]
 
 MIN_NEED = 0.0
 MAX_NEED = 100.0
 MAX_COINS = 9999
-XP_PER_LEVEL = 20
+MAX_STACK = 99
+
+# Level 1 needs 20 xp. Each later level needs 10 more than the one before.
+LEVEL_BASE_XP = 20
+LEVEL_XP_STEP = 10
+
+# A catch game can claim at most this many catches, and pay at most this many coins.
+PLAY_SCORE_CAP = 10
+PLAY_COIN_CAP = 6
+
+# While asleep, energy comes back and the other bars fall more slowly.
+SLEEP_ENERGY_PER_SECOND = 0.8
+SLEEP_HUNGER_PER_SECOND = 0.04
+SLEEP_HAPPINESS_PER_SECOND = 0.02
+
+LIKE_HAPPINESS_BONUS = 10
+LIKE_HUNGER_BONUS = 4
+DISLIKE_HAPPINESS = -6.0
 
 # Points lost per real second. Tuned so a reviewer can see the bars drift
 # during a sitting, without the pet collapsing in the first minute.
@@ -38,11 +55,8 @@ DECAY_PER_SECOND: dict[NeedName, float] = {
 START_HUNGER = 68.0
 START_HAPPINESS = 76.0
 START_ENERGY = 72.0
-START_COINS = 12
+START_COINS = 18
 START_XP = 0
-
-# A proper meal costs this many coins. Fewer coins means a small snack.
-MEAL_COST = 2
 
 # Mood thresholds. Compared in the order written in derive_mood.
 SLEEPY_BELOW = 25.0
@@ -155,16 +169,43 @@ def derive_mood(needs: Needs) -> Mood:
     return "happy"
 
 
-def level_for_xp(xp: int) -> int:
-    """Level 1 at 0 xp. A new level every ``XP_PER_LEVEL`` points."""
+def level_width(level: int) -> int:
+    """XP required to finish ``level``. Level 1 is 20, then each level adds 10."""
+    safe = level if level > 0 else 1
+    return LEVEL_BASE_XP + (safe - 1) * LEVEL_XP_STEP
+
+
+def level_progress(xp: int) -> tuple[int, int, int]:
+    """Return ``(level, xp into this level, width of this level)``."""
     safe = xp if xp > 0 else 0
-    return 1 + safe // XP_PER_LEVEL
+    level = 1
+    cursor = 0
+    while level < 99:
+        width = level_width(level)
+        if safe < cursor + width:
+            return level, safe - cursor, width
+        cursor += width
+        level += 1
+    width = level_width(level)
+    return level, max(0, safe - cursor), width
+
+
+def level_for_xp(xp: int) -> int:
+    """Level 1 at 0 xp. Later levels ask for a wider band of xp."""
+    level, _, _ = level_progress(xp)
+    return level
 
 
 def xp_into_level(xp: int) -> int:
     """How far the pet is into the current level, for the small HUD counter."""
-    safe = xp if xp > 0 else 0
-    return safe % XP_PER_LEVEL
+    _, into, _ = level_progress(xp)
+    return into
+
+
+def xp_span_for_level(xp: int) -> int:
+    """How much xp the current level takes, so the HUD can show ``6/30``."""
+    _, _, width = level_progress(xp)
+    return width
 
 
 def apply_coins(coins: int, delta: int) -> int:
@@ -178,24 +219,32 @@ def apply_coins(coins: int, delta: int) -> int:
     return updated
 
 
-def apply_action(needs: Needs, coins: int, action: str) -> ActionResult:
-    """Apply one player action, then clamp the bars.
+def apply_time(needs: Needs, elapsed_seconds: float, *, asleep: bool) -> Needs:
+    """Move the bars for elapsed real time.
 
-    ``action`` is a plain string so a bad caller gets ``ValueError`` instead
-    of a crash later. The HTTP layer rejects unknown actions before this runs.
+    Awake, every bar decays. Asleep, energy is restored and the other two
+    bars fall more slowly. The whole interval uses one mode. If a nap fills
+    the energy bar, the caller wakes the pet at the end of the tick, and the
+    next tick decays as usual.
     """
-    if action == "feed":
-        return _feed(needs, coins)
-    if action == "play":
-        return _shift(
-            needs,
-            hunger=-8,
-            happiness=18,
-            energy=-14,
-            coins_delta=4,
-            xp_delta=8,
-            note="play",
-        )
+    if not asleep:
+        return apply_decay(needs, elapsed_seconds)
+    elapsed = elapsed_seconds if elapsed_seconds > 0 else 0.0
+    if elapsed == 0.0:
+        return _settled(needs)
+    return Needs(
+        hunger=_stable(needs.hunger - SLEEP_HUNGER_PER_SECOND * elapsed),
+        happiness=_stable(needs.happiness - SLEEP_HAPPINESS_PER_SECOND * elapsed),
+        energy=_stable(needs.energy + SLEEP_ENERGY_PER_SECOND * elapsed),
+    )
+
+
+def apply_action(needs: Needs, coins: int, action: str) -> ActionResult:
+    """Apply a care action that does not consume an item.
+
+    Feed, gifts, and play have their own functions. They need an item or a
+    score, and hiding that behind this function made the old coin-meal rule.
+    """
     if action == "pet":
         return _shift(
             needs,
@@ -206,46 +255,120 @@ def apply_action(needs: Needs, coins: int, action: str) -> ActionResult:
             xp_delta=3,
             note="pet",
         )
-    if action == "sleep":
-        return _shift(
-            needs,
-            hunger=-6,
-            happiness=4,
-            energy=36,
-            coins_delta=0,
-            xp_delta=2,
-            note="sleep",
-        )
     raise ValueError(f"unknown action: {action}")
 
 
-def _feed(needs: Needs, coins: int) -> ActionResult:
-    if needs.hunger >= MAX_NEED:
+def resolve_play(needs: Needs, score: int) -> ActionResult:
+    """Turn a catch-game score into a reward.
+
+    The score is clamped to ``PLAY_SCORE_CAP`` before any payout, and the
+    coin payout is clamped again to ``PLAY_COIN_CAP``. A client that sends
+    a huge score still gets the same reward as a perfect round.
+    """
+    caught = score if score > 0 else 0
+    if caught > PLAY_SCORE_CAP:
+        caught = PLAY_SCORE_CAP
+    coins = 1 + caught // 2
+    if coins > PLAY_COIN_CAP:
+        coins = PLAY_COIN_CAP
+    return _shift(
+        needs,
+        hunger=-4,
+        happiness=8 + caught * 2,
+        energy=-(6 + caught),
+        coins_delta=coins,
+        xp_delta=2 + caught,
+        note="play",
+    )
+
+
+def apply_item(
+    needs: Needs,
+    *,
+    kind: str,
+    hunger: float,
+    happiness: float,
+    energy: float,
+    stance: str,
+) -> ActionResult:
+    """Apply one food or gift, then clamp.
+
+    A liked item adds a fixed bonus. A disliked item keeps the physical
+    effect (food still feeds) but replaces the happiness change with a
+    small loss. A full pet is not fed: the caller should keep the item.
+    """
+    if kind == "food" and needs.hunger >= MAX_NEED:
         return ActionResult(
             needs=_settled(needs),
             coins_delta=0,
             xp_delta=0,
             note="full",
         )
-    if coins >= MEAL_COST:
-        return _shift(
-            needs,
-            hunger=28,
-            happiness=6,
-            energy=2,
-            coins_delta=-MEAL_COST,
-            xp_delta=4,
-            note="meal",
-        )
+    bonus_hunger = 0.0
+    joy = happiness
+    xp = 3 if kind == "food" else 2
+    note = "neutral"
+    if stance == "like":
+        bonus_hunger = LIKE_HUNGER_BONUS if kind == "food" else 0.0
+        joy = happiness + LIKE_HAPPINESS_BONUS
+        xp += 2
+        note = "liked"
+    elif stance == "dislike":
+        joy = DISLIKE_HAPPINESS
+        xp = 1
+        note = "disliked"
     return _shift(
         needs,
-        hunger=12,
-        happiness=2,
-        energy=0,
+        hunger=hunger + bonus_hunger,
+        happiness=joy,
+        energy=energy,
         coins_delta=0,
-        xp_delta=2,
-        note="snack",
+        xp_delta=xp,
+        note=note,
     )
+
+
+def describe_event(
+    *,
+    kind: str,
+    note: str | None,
+    item_name: str | None,
+    score: int | None,
+) -> str:
+    """One factual sentence for the event log.
+
+    Phase 4 can read these back. They are written by this function, not by
+    a language model. ``item_name`` is a catalogue name.
+    """
+    name = item_name or "something"
+    if kind == "feed" and note == "liked":
+        return f"Fed {name}. Mochi liked it."
+    if kind == "feed" and note == "disliked":
+        return f"Fed {name}. Mochi did not like it."
+    if kind == "feed" and note == "full":
+        return f"Offered {name}, but Mochi was already full."
+    if kind == "feed":
+        return f"Fed {name}."
+    if kind == "gift" and note == "liked":
+        return f"Gave {name}. Mochi liked it."
+    if kind == "gift" and note == "disliked":
+        return f"Gave {name}. Mochi did not like it."
+    if kind == "gift":
+        return f"Gave {name}."
+    if kind == "play":
+        caught = score if score is not None and score > 0 else 0
+        if caught > PLAY_SCORE_CAP:
+            caught = PLAY_SCORE_CAP
+        return f"Played catch and caught {caught}."
+    if kind == "pet":
+        return "Petted Mochi."
+    if kind == "sleep":
+        return "Mochi went to sleep."
+    if kind == "wake":
+        return "Mochi woke up."
+    if kind == "shop":
+        return f"Bought {name}."
+    return "Something happened."
 
 
 def _shift(

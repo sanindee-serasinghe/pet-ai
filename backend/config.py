@@ -4,17 +4,33 @@ Numbers that change the game live in :mod:`backend.game_logic`. This module
 is for the running process: where the files are, what the pet is called, and
 the language-model policy for later phases.
 
-Phase 1 does not read environment variables and does not call a model.
+The process reads ``PET_AI_DB`` from the environment when it opens the
+database. It does not load a ``.env`` file by itself. It does not call a model.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT_DIR / "frontend"
+DEFAULT_DATABASE = ROOT_DIR / "data" / "pet.sqlite3"
 
 DEFAULT_PET_NAME = "Mochi"
+
+
+def database_path() -> Path:
+    """Where the SQLite file lives.
+
+    Set ``PET_AI_DB`` to point somewhere else. Tests do that with a temporary
+    file. An empty value uses ``data/pet.sqlite3`` under the repository.
+    """
+    raw = os.environ.get("PET_AI_DB", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return DEFAULT_DATABASE
+
 
 # Phase 3 may talk to one of these. Paid APIs, including OpenAI, are refused.
 ALLOWED_LLM_PROVIDERS = frozenset({"gemini", "groq", "ollama"})

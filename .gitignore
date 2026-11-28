@@ -23,7 +23,8 @@ env/
 .coverage
 htmlcov/
 
-# Local databases. Phase 2 will use SQLite. Those files stay on the machine.
+# Local databases. The running pet lives here and stays on the machine.
+data/
 *.sqlite
 *.sqlite3
 *.db

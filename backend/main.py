@@ -5,8 +5,8 @@ repository root::
 
     uvicorn backend.main:app --reload
 
-Then open http://127.0.0.1:8000. Reloading the process resets the pet,
-because phase 1 keeps state in memory.
+Then open http://127.0.0.1:8000. The pet is stored in SQLite, so a restart
+keeps them and catches decay up from the last saved time.
 """
 
 from __future__ import annotations
@@ -14,40 +14,75 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 
 from backend.config import FRONTEND_DIR
 from backend.game_logic import (
-    XP_PER_LEVEL,
     displayed_mood,
     level_for_xp,
     present_need,
     xp_into_level,
+    xp_span_for_level,
 )
-from backend.models import ActionRequest, PetStateOut
-from backend.state import PetSnapshot, perform, snapshot
+from backend.models import (
+    ActionRequest,
+    EventOut,
+    InventoryItemOut,
+    PetStateOut,
+    ShopItemOut,
+    ShopRequest,
+)
+from backend.state import (
+    PetSnapshot,
+    RuleBroken,
+    buy,
+    perform,
+    recent_events,
+    shop_list,
+    snapshot,
+)
 
 
 def _public(snap: PetSnapshot) -> PetStateOut:
     """Turn a snapshot into the JSON the browser is allowed to see."""
+    mood = "sleepy" if snap.asleep else displayed_mood(snap.needs)
     return PetStateOut(
         name=snap.name,
         level=level_for_xp(snap.xp),
         xp=snap.xp,
         xp_into_level=xp_into_level(snap.xp),
-        xp_per_level=XP_PER_LEVEL,
+        xp_per_level=xp_span_for_level(snap.xp),
         coins=snap.coins,
         hunger=present_need(snap.needs.hunger),
         happiness=present_need(snap.needs.happiness),
         energy=present_need(snap.needs.energy),
-        mood=displayed_mood(snap.needs),
+        mood=mood,
+        asleep=snap.asleep,
         last_action=snap.last_action,
         last_note=snap.last_note,
+        last_item_id=snap.last_item_id,
+        inventory=[
+            InventoryItemOut(
+                id=item.id,
+                name=item.name,
+                kind=item.kind,  # type: ignore[arg-type]
+                quantity=item.quantity,
+                stance=item.stance,  # type: ignore[arg-type]
+            )
+            for item in snap.inventory
+        ],
         server_time=snap.server_time,
     )
+
+
+def _guard(fn):
+    try:
+        return fn()
+    except RuleBroken as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 def _index_file() -> Path:
@@ -60,10 +95,11 @@ def _index_file() -> Path:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Pet AI",
-        version="0.1.0",
+        version="0.2.0",
         description=(
             "A cosy virtual pet. Hunger, happiness, energy, mood, coins, "
-            "and level are decided by code. Phase 1 has no language model."
+            "and level are decided by code. Phase 2 stores them in SQLite. "
+            "There is still no language model."
         ),
     )
 
@@ -82,13 +118,49 @@ def create_app() -> FastAPI:
 
     @app.get("/api/state", response_model=PetStateOut)
     def read_state() -> PetStateOut:
-        """Current pet, after decay for the time since the last tick."""
+        """Current pet, after decay for the time since the last save."""
         return _public(snapshot())
 
     @app.post("/api/action", response_model=PetStateOut)
     def take_action(body: ActionRequest) -> PetStateOut:
         """Decay, apply one action, and return the new pet."""
-        return _public(perform(body.action))
+        return _guard(lambda: _public(perform(body.action, body.item_id, body.score)))
+
+    @app.get("/api/shop", response_model=list[ShopItemOut])
+    def read_shop() -> list[ShopItemOut]:
+        """Catalogue, prices, and whether this pet likes each item."""
+        return [
+            ShopItemOut(
+                id=item.id,
+                name=item.name,
+                kind=item.kind,  # type: ignore[arg-type]
+                price=item.price,
+                stance=item.stance,  # type: ignore[arg-type]
+                blurb=item.blurb,
+            )
+            for item in shop_list()
+        ]
+
+    @app.post("/api/shop", response_model=PetStateOut)
+    def purchase(body: ShopRequest) -> PetStateOut:
+        """Spend coins on one item. Real money is not a thing here."""
+        return _guard(lambda: _public(buy(body.item_id)))
+
+    @app.get("/api/events", response_model=list[EventOut])
+    def read_events(limit: int = 20) -> list[EventOut]:
+        """Recent care. Phase 4 memory will read this log."""
+        return [
+            EventOut(
+                id=event.id,
+                happened_at=event.happened_at,
+                kind=event.kind,
+                item_id=event.item_id,
+                note=event.note,
+                score=event.score,
+                summary=event.summary,
+            )
+            for event in recent_events(limit)
+        ]
 
     @app.get("/")
     def room() -> FileResponse:
