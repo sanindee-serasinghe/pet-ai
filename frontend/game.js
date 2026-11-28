@@ -2,58 +2,78 @@
  * Glue between the room and the API.
  *
  * The browser asks for state, then draws it. It does not decide hunger,
- * happiness, energy, or mood. Day and night use the computer's local clock.
- * Decay uses the server clock, which arrives as server_time and is applied
- * before the JSON is built.
+ * happiness, energy, mood, coins, or xp. A mini-game can report how many
+ * treats were caught. The server caps that number and decides the payout.
  */
 
 import { applyMood, lineForMood, lineForNote, moodLabel, playBounce } from "./pet.js";
-import { applyTimeOfDay, bindActions, bindSoon, renderHud, setStatus, showSpeech } from "./ui.js";
+import {
+  addItemRow,
+  addNote,
+  applyTimeOfDay,
+  bindSoon,
+  openPanel,
+  panelIsOpen,
+  renderHud,
+  setStatus,
+  showSpeech,
+} from "./ui.js";
 
 const POLL_MS = 2500;
+const TREAT_COUNT = 6;
+const PLAY_MS = 18000;
 
 let actionSerial = 0;
 let pollSerial = 0;
 let latest = null;
+let playing = false;
+let openKind = null;
+
+async function readJson(response) {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : "That didn't work.";
+    throw new Error(detail);
+  }
+  return data;
+}
 
 async function fetchState() {
   const seenAction = actionSerial;
   const serial = ++pollSerial;
   const response = await fetch("/api/state", { cache: "no-store" });
-  if (!response.ok) {
-    throw new Error(String(response.status));
-  }
-  const body = await response.json();
+  const body = await readJson(response);
   if (serial !== pollSerial || seenAction !== actionSerial) {
     return null;
   }
   return body;
 }
 
-async function postAction(action) {
-  const serial = ++actionSerial;
-  const response = await fetch("/api/action", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    cache: "no-store",
-    body: JSON.stringify({ action }),
-  });
-  if (!response.ok) {
-    throw new Error(String(response.status));
+function describeChange(before, after) {
+  if (!before) {
+    return "";
   }
-  const body = await response.json();
-  if (serial !== actionSerial) {
-    return null;
+  const parts = [];
+  const coins = after.coins - before.coins;
+  const xp = after.xp - before.xp;
+  if (coins > 0) {
+    parts.push(`+${coins} coins`);
+  } else if (coins < 0) {
+    parts.push(`${coins} coins`);
   }
-  return body;
+  if (xp > 0) {
+    parts.push(`+${xp} xp`);
+  }
+  if (after.level > before.level) {
+    parts.push(`Level ${after.level}`);
+  }
+  return parts.join(" · ");
 }
 
 function paint(state) {
   if (!state) {
     return;
   }
-  // state.server_time is the clock the rules used for decay. The window
-  // uses this computer's clock instead, via applyTimeOfDay.
   const mood = applyMood(document.getElementById("pet"), state.mood);
   const label = moodLabel(mood);
   renderHud(state, label);
@@ -68,50 +88,212 @@ async function refresh() {
   try {
     const state = await fetchState();
     paint(state);
-    setStatus("");
   } catch {
     setStatus("Can't reach the game server. Is it still running?");
   }
 }
 
-async function onAction(action) {
+async function send(url, payload, speech) {
+  const before = latest;
+  const serial = ++actionSerial;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify(payload),
+  });
+  const state = await readJson(response);
+  if (serial !== actionSerial) {
+    return null;
+  }
+  paint(state);
+  if (speech) {
+    showSpeech(speech);
+  } else if (state.last_note) {
+    showSpeech(lineForNote(state.last_note, state.last_item_id));
+  }
   const sprite = document.querySelector(".pet-sprite");
-  try {
-    const state = await postAction(action);
-    if (!state) {
-      return;
-    }
-    paint(state);
-    showSpeech(lineForNote(state.last_note));
+  if (sprite && url === "/api/action") {
     playBounce(sprite);
-    setStatus("");
-  } catch {
-    setStatus("That action didn't go through. Try again in a moment.");
+  }
+  const change = describeChange(before, state);
+  setStatus(change);
+  return state;
+}
+
+function stanceWord(stance) {
+  if (stance === "like") {
+    return "Loves";
+  }
+  if (stance === "dislike") {
+    return "Dislikes";
+  }
+  return "It's fine";
+}
+
+async function showInventory(kind) {
+  openKind = kind || "all";
+  const title = kind === "food" ? "Feed" : "Inventory";
+  const body = openPanel(title);
+  const items = (latest?.inventory ?? []).filter((item) => !kind || item.kind === kind);
+  if (items.length === 0) {
+    addNote(body, "Nothing in these pockets yet. The shop is just next door.");
+    return;
+  }
+  for (const item of items) {
+    const label = item.kind === "food" ? "Feed" : "Give";
+    const action = item.kind === "food" ? "feed" : "gift";
+    addItemRow(
+      body,
+      item.name,
+      `${stanceWord(item.stance)} · ${item.quantity} held`,
+      label,
+      () => {
+        send("/api/action", { action, item_id: item.id })
+          .then(() => {
+            if (panelIsOpen()) {
+              showInventory(kind);
+            }
+          })
+          .catch((error) => setStatus(error.message));
+      },
+      latest?.asleep,
+    );
   }
 }
 
-async function onPetClick() {
-  const sprite = document.querySelector(".pet-sprite");
-  const mood = latest?.mood ?? "happy";
-  playBounce(sprite);
-  showSpeech(lineForMood(mood));
-  try {
-    const state = await postAction("pet");
-    if (!state) {
+async function showShop() {
+  openKind = "shop";
+  const response = await fetch("/api/shop", { cache: "no-store" });
+  const items = await readJson(response);
+  const body = openPanel("Shop");
+  addNote(body, "Coins only. Nothing here costs real money.");
+  for (const item of items) {
+    const affordable = (latest?.coins ?? 0) >= item.price && !latest?.asleep;
+    addItemRow(
+      body,
+      item.name,
+      `${item.price} coins · ${stanceWord(item.stance)}`,
+      "Buy",
+      () => {
+        send("/api/shop", { item_id: item.id })
+          .then(() => {
+            if (panelIsOpen() && openKind === "shop") {
+              showShop();
+            }
+          })
+          .catch((error) => setStatus(error.message));
+      },
+      !affordable,
+    );
+  }
+}
+
+function clearTreats(field) {
+  for (const treat of field.querySelectorAll(".treat")) {
+    treat.remove();
+  }
+}
+
+function startCatchGame() {
+  if (playing) {
+    return;
+  }
+  if (latest?.asleep) {
+    setStatus("Mochi is asleep.");
+    return;
+  }
+  playing = true;
+  const field = document.getElementById("play-field");
+  const count = document.getElementById("play-count");
+  const done = document.getElementById("play-done");
+  clearTreats(field);
+  field.hidden = false;
+  let caught = 0;
+  let finished = false;
+  count.textContent = "Caught 0";
+
+  function finish() {
+    if (finished) {
       return;
     }
-    paint(state);
-    setStatus("");
-  } catch {
-    setStatus("That pat didn't go through. Try again in a moment.");
+    finished = true;
+    playing = false;
+    clearTreats(field);
+    field.hidden = true;
+    send("/api/action", { action: "play", score: caught }).catch((error) => {
+      setStatus(error.message);
+    });
+  }
+
+  done.onclick = finish;
+  for (let index = 0; index < TREAT_COUNT; index += 1) {
+    window.setTimeout(() => {
+      if (!playing) {
+        return;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "treat";
+      button.setAttribute("aria-label", "Catch treat");
+      button.style.left = `${8 + index * 14}%`;
+      button.addEventListener("click", () => {
+        if (button.disabled) {
+          return;
+        }
+        button.disabled = true;
+        caught += 1;
+        count.textContent = `Caught ${caught}`;
+        button.remove();
+      });
+      field.append(button);
+    }, 400 + index * 900);
+  }
+  window.setTimeout(finish, PLAY_MS);
+}
+
+async function onPet() {
+  if (latest?.asleep) {
+    setStatus("Mochi is asleep.");
+    return;
+  }
+  const mood = latest?.mood ?? "happy";
+  try {
+    await send("/api/action", { action: "pet" }, lineForMood(mood));
+  } catch (error) {
+    setStatus(error.message);
+  }
+}
+
+async function onSleep() {
+  const action = latest?.asleep ? "wake" : "sleep";
+  try {
+    await send("/api/action", { action });
+  } catch (error) {
+    setStatus(error.message);
   }
 }
 
 applyTimeOfDay();
 window.setInterval(() => applyTimeOfDay(), 30_000);
-bindActions(onAction);
 bindSoon();
-document.getElementById("pet").addEventListener("click", onPetClick);
+document.getElementById("open-food").addEventListener("click", () => {
+  showInventory("food").catch((error) => setStatus(error.message));
+});
+document.getElementById("open-play").addEventListener("click", startCatchGame);
+document.getElementById("pet-button").addEventListener("click", onPet);
+document.getElementById("pet").addEventListener("click", onPet);
+document.getElementById("sleep-button").addEventListener("click", onSleep);
+for (const button of document.querySelectorAll("[data-panel]")) {
+  button.addEventListener("click", () => {
+    const panel = button.getAttribute("data-panel");
+    if (panel === "shop") {
+      showShop().catch((error) => setStatus(error.message));
+      return;
+    }
+    showInventory().catch((error) => setStatus(error.message));
+  });
+}
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     refresh();

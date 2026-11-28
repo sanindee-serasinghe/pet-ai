@@ -15,14 +15,14 @@
           <h1 id="pet-name">Mochi</h1>
         </div>
         <nav class="menu" aria-label="Places">
-          <button type="button" class="btn btn-nav" data-soon="inventory">Inventory</button>
-          <button type="button" class="btn btn-nav" data-soon="shop">Shop</button>
+          <button type="button" class="btn btn-nav" data-panel="inventory">Inventory</button>
+          <button type="button" class="btn btn-nav" data-panel="shop">Shop</button>
           <button type="button" class="btn btn-nav" data-soon="activities">Activities</button>
           <button type="button" class="btn btn-nav" data-soon="chat">Chat</button>
         </nav>
         <p class="coin-pocket">
           <span class="coin" aria-hidden="true"></span>
-          <span id="coins">12</span>
+          <span id="coins">18</span>
           <span class="sr-only">coins</span>
         </p>
       </header>
@@ -159,6 +159,11 @@
         </button>
 
         <p id="speech" class="speech" hidden></p>
+        <div id="play-field" class="play-field" hidden>
+          <p id="play-banner">Catch the treats</p>
+          <p id="play-count">Caught 0</p>
+          <button type="button" class="btn btn-tiny" id="play-done">Done</button>
+        </div>
       </div>
 
       <section class="hud" aria-label="Mochi's status">
@@ -185,16 +190,22 @@
           </div>
         </div>
         <div class="actions">
-          <button type="button" class="btn btn-feed" data-action="feed">Feed</button>
-          <button type="button" class="btn btn-play" data-action="play">Play</button>
-          <button type="button" class="btn btn-pet" data-action="pet">Pet</button>
-          <button type="button" class="btn btn-sleep" data-action="sleep">Sleep</button>
+          <button type="button" class="btn btn-feed" id="open-food">Feed</button>
+          <button type="button" class="btn btn-play" id="open-play">Play</button>
+          <button type="button" class="btn btn-pet" id="pet-button">Pet</button>
+          <button type="button" class="btn btn-sleep" id="sleep-button">Sleep</button>
         </div>
       </section>
 
       <p id="status" class="status" role="status"></p>
-      <p class="phase-note">Phase 1 of 6 · the mood comes from rules, not a language model</p>
+      <p class="phase-note">Phase 2 of 6 · coins, items, and sleep are still decided by rules</p>
     </div>
+
+    <dialog id="panel-dialog" aria-labelledby="panel-title">
+      <h2 id="panel-title"></h2>
+      <div id="panel-body"></div>
+      <button type="button" class="btn btn-feed" id="panel-close">Back to the room</button>
+    </dialog>
 
     <dialog id="soon-dialog" aria-labelledby="soon-title">
       <h2 id="soon-title"></h2>
