@@ -1,5 +1,7 @@
 # Phase 1, file by file
 
+Phase 2 has since added SQLite, items, a shop, sleep over time, and a capped catch game. This note is the phase 1 tour. Where feed, play, or sleep disagree with the code you have now, [phase 2](phase-02.md) is the current account.
+
 This note is for reading the first playable version with the code open beside it. It assumes you can follow a function call and an HTTP request. It does not assume you have shipped a web app before.
 
 The pet is Mochi. The rules live in Python. The page only draws them.

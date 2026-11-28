@@ -12,17 +12,9 @@ const PHASE_LABEL = {
 };
 
 const SOON = {
-  inventory: {
-    title: "Inventory",
-    copy: "Mochi's pockets are empty for now. Items and treats arrive in a later phase.",
-  },
-  shop: {
-    title: "Shop",
-    copy: "The shop shutters are up. Spending coins on toys and food is part of phase 2.",
-  },
   activities: {
     title: "Activities",
-    copy: "Walks and mini-games are still being sketched. The four buttons below are the whole game today.",
+    copy: "Walks are still being sketched. Play already catches treats, and the server decides the coins.",
   },
   chat: {
     title: "Chat",
@@ -83,6 +75,55 @@ export function renderHud(state, label) {
   setMeter("hunger", state.hunger);
   setMeter("happiness", state.happiness);
   setMeter("energy", state.energy);
+  const asleep = Boolean(state.asleep);
+  document.getElementById("sleep-button").textContent = asleep ? "Wake" : "Sleep";
+  for (const id of ["open-food", "open-play", "pet-button"]) {
+    document.getElementById(id).disabled = asleep;
+  }
+}
+
+export function openPanel(title) {
+  document.getElementById("panel-title").textContent = title;
+  const body = document.getElementById("panel-body");
+  body.replaceChildren();
+  const dialog = document.getElementById("panel-dialog");
+  if (typeof dialog.showModal === "function" && !dialog.open) {
+    dialog.showModal();
+  }
+  return body;
+}
+
+export function panelIsOpen() {
+  return document.getElementById("panel-dialog").open;
+}
+
+export function addItemRow(parent, title, meta, actionLabel, onAction, disabled) {
+  const row = document.createElement("div");
+  row.className = "item-row";
+  const heading = document.createElement("p");
+  heading.className = "item-name";
+  heading.textContent = title;
+  const detail = document.createElement("p");
+  detail.className = "item-meta";
+  detail.textContent = meta;
+  row.append(heading, detail);
+  if (actionLabel) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-tiny";
+    button.textContent = actionLabel;
+    button.disabled = Boolean(disabled);
+    button.addEventListener("click", onAction);
+    row.append(button);
+  }
+  parent.append(row);
+}
+
+export function addNote(parent, text) {
+  const note = document.createElement("p");
+  note.className = "item-meta";
+  note.textContent = text;
+  parent.append(note);
 }
 
 export function showSpeech(text) {
@@ -126,5 +167,8 @@ export function bindSoon() {
   }
   document.getElementById("soon-close").addEventListener("click", () => {
     dialog.close();
+  });
+  document.getElementById("panel-close").addEventListener("click", () => {
+    document.getElementById("panel-dialog").close();
   });
 }

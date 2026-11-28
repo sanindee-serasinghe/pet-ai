@@ -797,6 +797,11 @@ h1 {
   box-shadow: 1px 1px 0 var(--ink);
 }
 
+.btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
 .btn:focus-visible,
 .pet:focus-visible {
   outline: 3px solid #fff;
@@ -859,6 +864,107 @@ dialog .btn {
   width: 100%;
 }
 
+#panel-body {
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  margin-bottom: 14px;
+  overflow: auto;
+}
+
+.item-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 8px;
+  background: var(--cream);
+  border: 3px solid var(--ink);
+}
+
+.item-name,
+.item-meta {
+  margin: 0;
+}
+
+.item-name {
+  font-weight: 700;
+}
+
+.item-meta {
+  grid-column: 1;
+  font-size: 13px;
+}
+
+.btn-tiny {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  width: auto;
+  padding: 8px 12px;
+}
+
+.play-field {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: rgba(255, 246, 234, 0.28);
+}
+
+.play-field[hidden] {
+  display: none;
+}
+
+#play-banner,
+#play-count {
+  position: absolute;
+  left: 12px;
+  margin: 0;
+  padding: 4px 8px;
+  background: var(--cream);
+  border: 3px solid var(--ink);
+}
+
+#play-banner {
+  top: 12px;
+}
+
+#play-count {
+  top: 48px;
+}
+
+#play-done {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: auto;
+  background: var(--butter);
+}
+
+.treat {
+  position: absolute;
+  top: 70px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: #e85d4c;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  box-shadow: 3px 3px 0 var(--ink);
+  cursor: pointer;
+  animation: fall 5.5s linear forwards;
+}
+
+.treat::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  width: 8px;
+  height: 6px;
+  background: #7dba96;
+  border-radius: 8px 0;
+}
+
 @keyframes bob {
   0%,
   100% { transform: translateY(0); }
@@ -885,6 +991,15 @@ dialog .btn {
   0% { transform: translateX(0); }
   50% { transform: translateX(12px); }
   100% { transform: translateX(0); }
+}
+
+@keyframes fall {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(360px);
+  }
 }
 
 @keyframes float-z {

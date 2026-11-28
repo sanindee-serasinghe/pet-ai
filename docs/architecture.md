@@ -14,8 +14,9 @@ flowchart TB
     Main[backend/main.py]
     Models[backend/models.py]
   end
-  subgraph process [Process state]
+  subgraph process [Saved state]
     Store[backend/state.py]
+    DB[(SQLite)]
   end
   subgraph domain [Domain rules]
     Rules[backend/game_logic.py]
@@ -26,6 +27,7 @@ flowchart TB
   Main --> Models
   Main --> Store
   Main --> Rules
+  Store --> DB
   Store --> Rules
   Policy -.->|"phase 3 allow-list, unused today"| Main
 ```
@@ -34,18 +36,18 @@ flowchart TB
 | --- | --- | --- |
 | Presentation | `frontend/` | Draw the room, the face, and the meters. Choose a fixed line of dialogue from a list. Never decide a meter. |
 | HTTP | `backend/main.py`, `backend/models.py` | Serve the page, validate input, and shape the JSON. |
-| Process state | `backend/state.py` | Remember the pet for this process, apply decay for elapsed time, then apply one action. |
-| Domain rules | `backend/game_logic.py` | Pure functions: decay, clamp, actions, mood, level, coins. |
+| Saved state | `backend/state.py`, `backend/persistence/` | Open SQLite, catch decay up from the saved time, apply one rule, write the row back. |
+| Domain rules | `backend/game_logic.py`, `backend/catalogue.py` | Pure functions and the item list: decay, items, play caps, mood, level, coins. |
 | Policy | `backend/config.py` | Paths, the pet's name, and the future model allow-list. |
 
 Empty packages sit next to the code so later work has a home and does not get mixed into the rules:
 
-- `backend/persistence/` is for SQLite in phase 2. Nothing there opens a database yet.
-- `backend/llm/` is for the phase 3 client.
+- `backend/persistence/` is the SQLite file: pet, items, inventory, and the event log.
+- `backend/llm/` is for the phase 3 client. Nothing there runs yet.
 - `backend/memory/` is for phase 4.
 - `backend/personality/` is for phase 5.
 
-The spec listed `main.py`, `models.py`, `game_logic.py`, and `config.py`. `state.py` is an extra file. The rules stay easier to test if they never hold a global, and phase 2 can replace the store without rewriting decay or mood. The empty packages are the same idea: a place to put the next phase without pretending it already runs.
+`state.py` stays the door. Phase 2 filled `backend/persistence/` instead of folding SQL into the rules. `llm/`, `memory/`, and `personality/` are still empty.
 
 ## Why the game logic stays out of the language model
 
@@ -62,7 +64,7 @@ The provider is chosen by a setting, and the setting is checked by `llm_provider
 There is no frame loop on the server. Time is the gap between requests.
 
 1. The browser polls `GET /api/state` about every 2.5 seconds, and also asks again when the tab becomes visible.
-2. `state.snapshot` takes the lock, computes seconds since `last_tick`, and calls `apply_decay`.
+2. `state.snapshot` takes the lock, reads the pet, computes seconds since `last_tick`, and calls `apply_time`. Awake, that is decay. Asleep, energy comes back.
 3. `POST /api/action` decays first, then applies the action. You cannot dodge decay by clicking.
 4. Meters are clamped to 0–100. Coins are clamped to 0–9999.
 5. `main.py` rounds the meters to integers for the HUD, then derives the mood from those integers. A bar that reads 55 is treated as 55, so the face cannot disagree with the numbers. The store keeps the decimals, so a slow decay can still add up between polls.
@@ -74,8 +76,8 @@ Hunger is a fullness bar. 100 means well fed, 0 means starving. It falls over ti
 
 ## Roadmap
 
-1. **Basic game.** This phase. A room, four actions, decay, mood, coins, level, and in-memory state.
-2. **Mechanics, inventory, and persistence.** Items, a shop that spends coins, and SQLite behind `backend/state.py` (the connection itself lives under `backend/persistence/`). The pure rules stay pure.
+1. **Basic game.** A room, decay, mood, and the first four buttons. Merged.
+2. **Mechanics, inventory, and persistence.** This phase. Items, a shop, a capped catch game, sleep over time, and SQLite. The pure rules stay pure.
 3. **Personality chat.** A client under `backend/llm/` that only speaks. Provider: Gemini free tier, Groq free tier, or local Ollama.
 4. **Memory.** Short notes about what the player did, so a reply can refer to them. Memory is not a second copy of the meters.
 5. **Personality evolution.** The way the pet phrases things can shift with care. `derive_mood` still owns the face.
@@ -93,9 +95,9 @@ The screen is one room. A framework would add a toolchain before the first pixel
 
 Flask is a smaller reading task on day one. FastAPI gives Pydantic on the request body, types that match the JSON, and an OpenAPI page at `/docs` without extra code. Phase 3 will want that same habit when a model client returns structured data. The cost is a few more names to learn (`response_model`, `TestClient`) before the pet can eat.
 
-### Memory now, SQLite in phase 2
+### SQLite in the standard library
 
-Saving the pet on day one would have mixed migrations into the first playable loop. The cost is real: restarting Uvicorn, or letting `--reload` notice a file change, sets Mochi back to the starting bars. Tests are simpler because each one can call `reset_for_tests` instead of cleaning a file. The store is the only module phase 2 should have to replace.
+Phase 1 kept the pet in memory so the first loop did not need a schema. Phase 2 writes that schema with `sqlite3`. SQLAlchemy would describe the same four tables a second time. The file is created if it is missing, and a `schema_version` row is how a later change would add a step. The cost is that the SQL is handwritten. That is the right size for one pet.
 
 ### Polling rather than websockets
 
@@ -115,10 +117,10 @@ The brief asks for `httpx` in the dev tools. The Starlette release pinned here p
 
 ## What the browser is trusted with
 
-The browser may send `{ "action": "feed" }` and nothing else. Extra fields are a 422, so a modified page cannot post a mood or a coin total. Dialogue is chosen in `pet.js` from fixed lists. An unknown `last_note` becomes the word "Okay!" rather than being printed raw. Text goes into the page with `textContent`.
+The browser may send an action, an item id, or a catch-game score. Extra fields are a 422, so a modified page cannot post a mood or a coin total. A huge score is clamped before it pays. Dialogue is chosen in `pet.js` from fixed lists. An unknown note becomes "Okay!" rather than being printed raw. Text goes into the page with `textContent`.
 
 The pet's name and the meter numbers do come from the server. They are inserted as text, not as HTML. The mood string is checked against the five known names before it is used as a CSS class.
 
-## Security shape of phase 1
+## Security shape
 
 There is no login. The documented server binds to localhost. Headers on responses are described in [SECURITY.md](../SECURITY.md). Do not put this process on an open network and expect it to keep anyone out.

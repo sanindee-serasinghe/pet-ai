@@ -22,12 +22,25 @@ const MOOD_LINES = {
 };
 
 const ACTION_LINES = {
-  meal: "A proper meal. Thank you!",
-  snack: "A little snack from the cupboard.",
+  liked: "That's a favourite.",
+  disliked: "Oh. Not my favourite.",
+  neutral: "Thanks. That's nice.",
   full: "I'm stuffed!",
   play: "Wheee! Again!",
   pet: "Purr... right there.",
   sleep: "Mmm. So warm.",
+  wake: "I'm up, I'm up.",
+  rested: "That was a good nap.",
+  bought: "Ooh, something new.",
+};
+
+const ITEM_LINES = {
+  strawberry: "Strawberry! My favourite.",
+  fish: "Fish? I'll manage a bite.",
+  cake: "Cake. Sweet of you.",
+  yarn_ball: "Yarn! I could chase this all day.",
+  flower: "A flower. I'll keep it.",
+  sock: "A sock. How thoughtful. I think.",
 };
 
 const MOOD_LABELS = {
@@ -56,8 +69,12 @@ export function lineForMood(mood) {
   return line;
 }
 
-/** Fixed line for a rule tag such as "meal" or "play". */
-export function lineForNote(note) {
+/** Fixed line for a rule tag. Known items can override it. Unknown ids do not. */
+export function lineForNote(note, itemId) {
+  const specific = itemId ? ITEM_LINES[itemId] : undefined;
+  if (specific && (note === "liked" || note === "disliked" || note === "neutral")) {
+    return specific;
+  }
   return ACTION_LINES[note] ?? "Okay!";
 }
 

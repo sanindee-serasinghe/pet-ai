@@ -1,7 +1,7 @@
 """Shapes of the JSON this API accepts and returns.
 
-The browser may send an action name and nothing else. It cannot send a mood,
-a coin total, or a meter. Those are computed on the server.
+The browser may send an action, an item id, or a mini-game score. It cannot
+send a mood, a coin total, or a meter. Those are computed on the server.
 """
 
 from __future__ import annotations
@@ -9,10 +9,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MoodName = Literal["happy", "sad", "sleepy", "hungry", "excited"]
-ActionName = Literal["feed", "play", "pet", "sleep"]
+ActionName = Literal["feed", "gift", "play", "pet", "sleep", "wake"]
+StanceName = Literal["like", "dislike", "neutral"]
+KindName = Literal["food", "gift"]
 
 
 class ActionRequest(BaseModel):
@@ -20,17 +22,64 @@ class ActionRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    action: ActionName = Field(
-        description="feed, play, pet, or sleep. Any other value is a 422.",
-    )
+    action: ActionName = Field(description="feed, gift, play, pet, sleep, or wake.")
+    item_id: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9_]+$")
+    score: int | None = Field(default=None, ge=0, le=1_000_000)
+
+    @model_validator(mode="after")
+    def check_fields(self) -> ActionRequest:
+        if self.action in ("feed", "gift") and self.item_id is None:
+            raise ValueError("item_id is required for feed and gift")
+        if self.action not in ("feed", "gift") and self.item_id is not None:
+            raise ValueError("item_id is only valid for feed and gift")
+        if self.action == "play" and self.score is None:
+            raise ValueError("score is required for play")
+        if self.action != "play" and self.score is not None:
+            raise ValueError("score is only valid for play")
+        return self
+
+
+class ShopRequest(BaseModel):
+    """Body of ``POST /api/shop``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9_]+$")
+
+
+class InventoryItemOut(BaseModel):
+    id: str
+    name: str
+    kind: KindName
+    quantity: int = Field(ge=0)
+    stance: StanceName
+
+
+class ShopItemOut(BaseModel):
+    id: str
+    name: str
+    kind: KindName
+    price: int = Field(ge=0)
+    stance: StanceName
+    blurb: str
+
+
+class EventOut(BaseModel):
+    id: int
+    happened_at: datetime
+    kind: str
+    item_id: str | None = None
+    note: str | None = None
+    score: int | None = None
+    summary: str
 
 
 class PetStateOut(BaseModel):
     """Body of ``GET /api/state`` and of a successful action.
 
     Meters are integers from 0 to 100. Hunger is fullness: 100 is well fed.
-    ``mood`` is derived from the meters. ``last_note`` is a short rule tag
-    such as ``meal`` or ``play``, not a line of dialogue.
+    ``mood`` is sleepy while the pet is asleep, otherwise it is derived from
+    the meters. ``last_note`` is a short rule tag, not a line of dialogue.
     """
 
     name: str
@@ -43,8 +92,11 @@ class PetStateOut(BaseModel):
     happiness: int = Field(ge=0, le=100)
     energy: int = Field(ge=0, le=100)
     mood: MoodName
+    asleep: bool
     last_action: str | None = None
     last_note: str | None = None
+    last_item_id: str | None = None
+    inventory: list[InventoryItemOut]
     server_time: datetime = Field(
         description=(
             "UTC time used for decay. Day and night on screen use the browser clock."

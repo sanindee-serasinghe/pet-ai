@@ -1,8 +1,38 @@
-"""Home for phase 2 persistence.
+"""SQLite persistence for the pet, the cupboard, and the event log.
 
-Nothing in this package is imported by the game yet. Phase 2 will keep the
-pet in SQLite. The replacement should sit behind :mod:`backend.state` so
-:mod:`backend.game_logic` stays a set of pure functions.
+The game rules stay in :mod:`backend.game_logic`. This package only reads
+and writes rows. :mod:`backend.state` is the door the HTTP layer uses.
 
-Do not open a database connection from this file until that phase is built.
+``sqlite3`` from the standard library is enough. The schema is four tables
+plus a version row, and a query is a handful of parameters. SQLAlchemy
+would add a second way to describe those tables before the queries are
+interesting. The choice is written up in ``docs/learning/phase-02.md``.
 """
+
+from backend.persistence.sqlite_store import (
+    connect,
+    ensure_ready,
+    list_events,
+    list_inventory,
+    list_shop,
+    load_item,
+    load_pet,
+    quantity_of,
+    save_pet,
+    set_quantity,
+    write_event,
+)
+
+__all__ = [
+    "connect",
+    "ensure_ready",
+    "list_events",
+    "list_inventory",
+    "list_shop",
+    "load_item",
+    "load_pet",
+    "quantity_of",
+    "save_pet",
+    "set_quantity",
+    "write_event",
+]
