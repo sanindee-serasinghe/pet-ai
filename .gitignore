@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.Python
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets and local settings. The example file is safe to commit.
+.env
+.env.*
+!.env.example
+
+# Test and tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local databases. Phase 2 will use SQLite. Those files stay on the machine.
+*.sqlite
+*.sqlite3
+*.db
+
+# Editor and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
