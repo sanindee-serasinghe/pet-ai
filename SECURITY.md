@@ -13,8 +13,8 @@ deployment. There is no bug-bounty programme.
 
 ## How phase 1 is put together
 
-- The game state lives in the server process. Restarting the process clears it.
-  SQLite arrives in phase 2, and those database files should stay out of git.
+- The pet lives in a SQLite file, `data/pet.sqlite3` unless `PET_AI_DB` says otherwise.
+  That file is gitignored. It is not an account system and it should stay on your machine.
 - The browser is not allowed to send mood, coins, or meters. `POST /api/action`
   accepts one field, `action`, and Pydantic rejects anything else.
 - Dynamic text in the page is assigned with `textContent`. The scripts do not
