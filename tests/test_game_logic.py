@@ -2,20 +2,28 @@
 
 import pytest
 
+from backend.catalogue import CATALOGUE, item_by_id, stance_for
 from backend.game_logic import (
     DECAY_PER_SECOND,
+    DISLIKE_HAPPINESS,
+    LIKE_HAPPINESS_BONUS,
+    LIKE_HUNGER_BONUS,
     MAX_COINS,
-    MEAL_COST,
-    XP_PER_LEVEL,
+    PLAY_COIN_CAP,
+    PLAY_SCORE_CAP,
     Needs,
     apply_action,
     apply_coins,
     apply_decay,
+    apply_item,
+    apply_time,
     derive_mood,
     displayed_mood,
     level_for_xp,
     present_need,
+    resolve_play,
     xp_into_level,
+    xp_span_for_level,
 )
 
 
@@ -101,48 +109,102 @@ def test_excited_needs_all_three_bars_in_a_good_place():
     assert derive_mood(Needs(hunger=45, happiness=80, energy=54)) == "happy"
 
 
-def test_meal_when_the_pet_can_afford_it():
-    result = apply_action(Needs(40, 40, 40), coins=MEAL_COST, action="feed")
-    assert result.note == "meal"
-    assert result.coins_delta == -MEAL_COST
-    assert result.xp_delta == 4
-    assert result.needs == Needs(68, 46, 42)
+def test_catalogue_is_the_food_and_gift_list():
+    ids = {item.id for item in CATALOGUE}
+    assert ids == {"strawberry", "fish", "cake", "yarn_ball", "flower", "sock"}
+    assert stance_for("strawberry") == "like"
+    assert stance_for("fish") == "dislike"
+    assert stance_for("cake") == "neutral"
 
 
-def test_snack_when_coins_are_short():
-    result = apply_action(Needs(40, 40, 40), coins=MEAL_COST - 1, action="feed")
-    assert result.note == "snack"
-    assert result.coins_delta == 0
-    assert result.xp_delta == 2
-    assert result.needs == Needs(52, 42, 40)
+def test_a_liked_food_adds_a_bonus_on_top_of_the_catalogue():
+    item = item_by_id("strawberry")
+    assert item is not None
+    result = apply_item(
+        Needs(40, 40, 40),
+        kind=item.kind,
+        hunger=item.hunger,
+        happiness=item.happiness,
+        energy=item.energy,
+        stance="like",
+    )
+    assert result.note == "liked"
+    assert result.needs.hunger == 40 + item.hunger + LIKE_HUNGER_BONUS
+    assert result.needs.happiness == 40 + item.happiness + LIKE_HAPPINESS_BONUS
+    assert result.xp_delta == 5
 
 
-def test_feeding_a_full_pet_does_not_spend_coins_or_grant_xp():
-    result = apply_action(Needs(100, 50, 50), coins=10, action="feed")
+def test_a_disliked_food_still_feeds_but_drops_happiness():
+    item = item_by_id("fish")
+    assert item is not None
+    result = apply_item(
+        Needs(40, 40, 40),
+        kind=item.kind,
+        hunger=item.hunger,
+        happiness=item.happiness,
+        energy=item.energy,
+        stance="dislike",
+    )
+    assert result.note == "disliked"
+    assert result.needs.hunger == 40 + item.hunger
+    assert result.needs.happiness == 40 + DISLIKE_HAPPINESS
+    assert result.xp_delta == 1
+
+
+def test_a_neutral_food_uses_the_catalogue_numbers():
+    item = item_by_id("cake")
+    assert item is not None
+    result = apply_item(
+        Needs(40, 40, 40),
+        kind=item.kind,
+        hunger=item.hunger,
+        happiness=item.happiness,
+        energy=item.energy,
+        stance="neutral",
+    )
+    assert result.note == "neutral"
+    assert result.needs == Needs(56, 52, 38)
+    assert result.xp_delta == 3
+
+
+def test_a_full_pet_is_not_fed():
+    result = apply_item(
+        Needs(100, 50, 50),
+        kind="food",
+        hunger=18,
+        happiness=8,
+        energy=1,
+        stance="like",
+    )
     assert result.note == "full"
-    assert result.coins_delta == 0
     assert result.xp_delta == 0
     assert result.needs.hunger == 100
 
 
-def test_feed_clamps_at_one_hundred():
-    result = apply_action(Needs(90, 98, 99), coins=5, action="feed")
+def test_food_clamps_at_one_hundred():
+    result = apply_item(
+        Needs(90, 98, 99),
+        kind="food",
+        hunger=18,
+        happiness=8,
+        energy=1,
+        stance="like",
+    )
     assert result.needs == Needs(100, 100, 100)
 
 
-def test_play_raises_happiness_spends_energy_and_pays_coins():
-    result = apply_action(Needs(50, 40, 30), coins=0, action="play")
-    assert result.note == "play"
-    assert result.needs == Needs(42, 58, 16)
-    assert result.coins_delta == 4
-    assert result.xp_delta == 8
-
-
-def test_play_clamps_energy_at_zero_and_happiness_at_one_hundred():
-    result = apply_action(Needs(50, 95, 5), coins=0, action="play")
-    assert result.needs.energy == 0
-    assert result.needs.happiness == 100
-    assert result.needs.hunger == 42
+def test_play_reward_follows_the_score_and_then_stops():
+    modest = resolve_play(Needs(50, 40, 30), 4)
+    assert modest.note == "play"
+    assert modest.needs == Needs(46, 56, 20)
+    assert modest.coins_delta == 3
+    assert modest.xp_delta == 6
+    perfect = resolve_play(Needs(50, 40, 80), PLAY_SCORE_CAP)
+    assert perfect.coins_delta == PLAY_COIN_CAP
+    cheated = resolve_play(Needs(50, 40, 80), 5000)
+    assert cheated.coins_delta == perfect.coins_delta
+    assert cheated.xp_delta == perfect.xp_delta
+    assert cheated.needs == perfect.needs
 
 
 def test_petting_is_a_small_happiness_boost():
@@ -153,17 +215,23 @@ def test_petting_is_a_small_happiness_boost():
     assert result.xp_delta == 3
 
 
-def test_sleep_restores_energy_and_costs_a_little_fullness():
-    result = apply_action(Needs(3, 90, 80), coins=0, action="sleep")
-    assert result.note == "sleep"
-    assert result.needs == Needs(0, 94, 100)
-    assert result.coins_delta == 0
-    assert result.xp_delta == 2
+def test_sleep_restores_energy_and_slows_the_other_bars():
+    rested = apply_time(Needs(50, 50, 40), 10, asleep=True)
+    assert rested.energy == 48
+    assert rested.hunger == 49.6
+    assert rested.happiness == 49.8
+    awake = apply_time(Needs(50, 50, 40), 10, asleep=False)
+    assert awake.energy < 40
+
+
+def test_sleep_clamps_energy_at_one_hundred():
+    rested = apply_time(Needs(50, 50, 90), 100, asleep=True)
+    assert rested.energy == 100
 
 
 def test_actions_do_not_mutate_the_input():
     start = Needs(40, 40, 40)
-    apply_action(start, coins=5, action="play")
+    resolve_play(start, 3)
     assert start == Needs(40, 40, 40)
 
 
@@ -181,15 +249,17 @@ def test_coins_stay_inside_zero_and_the_cap():
 
 
 @pytest.mark.parametrize(
-    ("xp", "level", "into"),
+    ("xp", "level", "into", "span"),
     [
-        (0, 1, 0),
-        (19, 1, 19),
-        (XP_PER_LEVEL, 2, 0),
-        (XP_PER_LEVEL * 2 + 6, 3, 6),
-        (-5, 1, 0),
+        (0, 1, 0, 20),
+        (19, 1, 19, 20),
+        (20, 2, 0, 30),
+        (46, 2, 26, 30),
+        (50, 3, 0, 40),
+        (-5, 1, 0, 20),
     ],
 )
-def test_level_tracks_xp(xp, level, into):
+def test_level_curve_gets_wider(xp, level, into, span):
     assert level_for_xp(xp) == level
     assert xp_into_level(xp) == into
+    assert xp_span_for_level(xp) == span
