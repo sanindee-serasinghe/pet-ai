@@ -66,7 +66,7 @@ def test_gemini_request_sends_the_key_as_a_header_only():
     seen: dict[str, str] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["url"] = str(request.url)
+        seen["host"] = request.url.host
         seen["header"] = request.headers.get("x-goog-api-key", "")
         seen["body"] = request.content.decode()
         text = "Hello from the free tier."
@@ -80,15 +80,14 @@ def test_gemini_request_sends_the_key_as_a_header_only():
         client,
     )
     assert provider.complete("Mood: happy", "Hi") == "Hello from the free tier."
-    assert "generativelanguage.googleapis.com" in seen["url"]
+    assert seen["host"] == "generativelanguage.googleapis.com"
     assert seen["header"] == "test-gemini-key"
     assert "test-gemini-key" not in seen["body"]
-    assert "openai" not in seen["url"]
 
 
 def test_groq_and_ollama_parse_their_replies():
     def groq(request: httpx.Request) -> httpx.Response:
-        assert "api.groq.com" in str(request.url)
+        assert request.url.host == "api.groq.com"
         assert request.headers["Authorization"] == "Bearer test-groq-key"
         return httpx.Response(
             200,
