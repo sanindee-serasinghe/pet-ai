@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
 
-from backend.catalogue import ItemDef
+from backend.catalogue import ItemDef, item_by_id
 from backend.config import database_path
 from backend.game_logic import (
     MAX_STACK,
@@ -106,6 +106,8 @@ class PetSnapshot:
     last_item_id: str | None
     server_time: datetime
     inventory: tuple[InventoryItem, ...]
+    likes: tuple[str, ...]
+    dislikes: tuple[str, ...]
 
 
 def _now() -> datetime:
@@ -161,6 +163,14 @@ def _inventory(conn, pet: PetRow) -> tuple[InventoryItem, ...]:
     )
 
 
+def _taste_names(item_ids: frozenset[str]) -> tuple[str, ...]:
+    names: list[str] = []
+    for item_id in sorted(item_ids):
+        item = item_by_id(item_id)
+        names.append(item.name if item is not None else item_id)
+    return tuple(names)
+
+
 def _snapshot(conn, pet: PetRow, now: datetime) -> PetSnapshot:
     return PetSnapshot(
         name=pet.name,
@@ -173,6 +183,8 @@ def _snapshot(conn, pet: PetRow, now: datetime) -> PetSnapshot:
         last_item_id=pet.last_item_id,
         server_time=now,
         inventory=_inventory(conn, pet),
+        likes=_taste_names(pet.likes),
+        dislikes=_taste_names(pet.dislikes),
     )
 
 

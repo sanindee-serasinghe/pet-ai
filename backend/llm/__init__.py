@@ -1,10 +1,22 @@
-"""Home for the phase 3 language-model client.
+"""Language-model clients that only speak.
 
-Nothing in this package is imported by the game yet. When it is, the client
-may talk only to the Gemini free tier, the Groq free tier, or a local Ollama
-server. :func:`backend.config.llm_provider_or_none` is the allow-list.
-
-The client will phrase the mood the rules already chose. It will not change
-hunger, happiness, energy, coins, or level. Paid APIs, including OpenAI, are
-out of scope.
+The game imports :func:`reply_to_player`. Providers are Gemini's free tier,
+Groq's free tier, a local Ollama server, or the offline mock. The mock is
+the default. Paid APIs, including OpenAI, are refused. Nothing here writes
+hunger, coins, xp, or the cupboard.
 """
+
+from backend.llm.chat import ChatTurn, RateLimited, reply_to_player, reset_rate_limit
+from backend.llm.prompt import VoiceFacts, build_system_prompt, fallback_line
+from backend.llm.providers import build_provider
+
+__all__ = [
+    "ChatTurn",
+    "RateLimited",
+    "VoiceFacts",
+    "build_provider",
+    "build_system_prompt",
+    "fallback_line",
+    "reply_to_player",
+    "reset_rate_limit",
+]

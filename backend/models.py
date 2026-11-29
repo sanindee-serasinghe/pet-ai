@@ -64,6 +64,30 @@ class ShopItemOut(BaseModel):
     blurb: str
 
 
+class ChatRequest(BaseModel):
+    """Body of ``POST /api/chat``. The text cannot carry game numbers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=240)
+    time_of_day: Literal["day", "evening", "night"] | None = None
+
+    @model_validator(mode="after")
+    def message_has_words(self) -> ChatRequest:
+        self.message = " ".join(self.message.split())
+        if not self.message:
+            raise ValueError("message is empty")
+        return self
+
+
+class ChatOut(BaseModel):
+    """A spoken line. ``fallback`` means the provider was not used."""
+
+    reply: str
+    provider: str
+    fallback: bool
+
+
 class EventOut(BaseModel):
     id: int
     happened_at: datetime

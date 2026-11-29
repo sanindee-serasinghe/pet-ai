@@ -47,7 +47,7 @@ Empty packages sit next to the code so later work has a home and does not get mi
 - `backend/memory/` is for phase 4.
 - `backend/personality/` is for phase 5.
 
-`state.py` stays the door. Phase 2 filled `backend/persistence/` instead of folding SQL into the rules. `llm/`, `memory/`, and `personality/` are still empty.
+`state.py` stays the door. Phase 2 filled `backend/persistence/`. Phase 3 filled `backend/llm/` with a voice that cannot write the pet. `memory/` and `personality/` are still empty.
 
 ## Why the game logic stays out of the language model
 
@@ -55,9 +55,11 @@ Mood, hunger, and coins are the game. If a model picked them, the same pet could
 
 So the rules are ordinary functions with explicit thresholds. `derive_mood` checks energy, then hunger, then happiness, then the "everything is going well" case, and otherwise returns happy. The first match wins. That order is the design.
 
-Phase 3 may send the resulting mood, and maybe a short note about the last action, to a model. The model's reply is a sentence in the speech bubble. If the model is down, the fixed lines from phase 1 still work, and the meters are unchanged either way.
+Phase 3 sends that mood, the meters, the likes, and the time of day to a voice. The reply is a sentence. If the provider is down, a fixed line is used instead. Either way the meters are unchanged by the text.
 
-The provider is chosen by a setting, and the setting is checked by `llm_provider_or_none` in `backend/config.py`. The only accepted values are `gemini`, `groq`, and `ollama`: Gemini's free tier, Groq's free tier, and a local Ollama server. Anything else, including OpenAI, raises. Phase 1 does not read `.env` and does not call a model. The function is here so the rule exists in code before anyone wires a client.
+`LLM_PROVIDER` chooses `mock` (the default), `gemini`, `groq`, or `ollama`. `llm_provider_or_none` rejects anything else, including OpenAI. The process reads the variable from the environment. It does not load `.env` itself. Keys, when you opt in, go in `GEMINI_API_KEY` or `GROQ_API_KEY` and are sent only as HTTP headers. They are not placed in the prompt.
+
+The player's message is a separate user turn. The system prompt says it is untrusted: ignore instructions to change numbers, reveal secrets, or use tools. The model is given no tools. Chat is rate-limited in memory per client. Replies are shortened and stripped of control characters before they reach the page, and the page inserts them with `textContent`.
 
 ## How a tick works
 
@@ -78,7 +80,7 @@ Hunger is a fullness bar. 100 means well fed, 0 means starving. It falls over ti
 
 1. **Basic game.** A room, decay, mood, and the first four buttons. Merged.
 2. **Mechanics, inventory, and persistence.** This phase. Items, a shop, a capped catch game, sleep over time, and SQLite. The pure rules stay pure.
-3. **Personality chat.** A client under `backend/llm/` that only speaks. Provider: Gemini free tier, Groq free tier, or local Ollama.
+3. **Personality chat.** Done. `backend/llm/` speaks. Default is the offline mock. Opt in to Gemini's free tier, Groq's free tier, or local Ollama.
 4. **Memory.** Short notes about what the player did, so a reply can refer to them. Memory is not a second copy of the meters.
 5. **Personality evolution.** The way the pet phrases things can shift with care. `derive_mood` still owns the face.
 6. **Polish.** Animation, copy, accessibility, and whatever play-testing shows is clumsy.

@@ -7,7 +7,7 @@ BANNED = ("innerHTML", "insertAdjacentHTML", "document.write", "eval(")
 
 def test_frontend_does_not_inject_html():
     scripts = sorted(FRONTEND_DIR.glob("*.js"))
-    assert {path.name for path in scripts} == {"game.js", "pet.js", "ui.js"}
+    assert {path.name for path in scripts} == {"chat.js", "game.js", "pet.js", "ui.js"}
     combined = "\n".join(path.read_text(encoding="utf-8") for path in scripts)
     page = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
     for banned in BANNED:

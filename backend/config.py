@@ -4,8 +4,9 @@ Numbers that change the game live in :mod:`backend.game_logic`. This module
 is for the running process: where the files are, what the pet is called, and
 the language-model policy for later phases.
 
-The process reads ``PET_AI_DB`` from the environment when it opens the
-database. It does not load a ``.env`` file by itself. It does not call a model.
+The process reads ``PET_AI_DB`` and ``LLM_PROVIDER`` from the environment.
+It does not load a ``.env`` file by itself. With no provider set, chat uses
+the offline mock and does not call a model.
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ def database_path() -> Path:
     return DEFAULT_DATABASE
 
 
-# Phase 3 may talk to one of these. Paid APIs, including OpenAI, are refused.
-ALLOWED_LLM_PROVIDERS = frozenset({"gemini", "groq", "ollama"})
+# Paid APIs, including OpenAI, are refused. ``mock`` talks to nobody.
+ALLOWED_LLM_PROVIDERS = frozenset({"gemini", "groq", "ollama", "mock"})
 
 
 def llm_provider_or_none(value: str | None) -> str | None:
@@ -56,3 +57,11 @@ def llm_provider_or_none(value: str | None) -> str | None:
             f"LLM provider must be one of: {allowed}. Paid providers are not supported."
         )
     return normalised
+
+
+def selected_llm_provider() -> str:
+    """The provider for this process. Unset means the offline mock."""
+    chosen = llm_provider_or_none(os.environ.get("LLM_PROVIDER"))
+    if chosen is None:
+        return "mock"
+    return chosen

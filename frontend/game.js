@@ -6,6 +6,7 @@
  * treats were caught. The server caps that number and decides the payout.
  */
 
+import { bindChat } from "./chat.js";
 import { applyMood, lineForMood, lineForNote, moodLabel, playBounce } from "./pet.js";
 import {
   addItemRow,
@@ -277,6 +278,7 @@ async function onSleep() {
 applyTimeOfDay();
 window.setInterval(() => applyTimeOfDay(), 30_000);
 bindSoon();
+bindChat();
 document.getElementById("open-food").addEventListener("click", () => {
   showInventory("food").catch((error) => setStatus(error.message));
 });

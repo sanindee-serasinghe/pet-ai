@@ -2,9 +2,9 @@
 
 Pet AI is a small, cosy virtual pet that runs in the browser. You look after Mochi in a single room: feed them, play, give them a pat, or send them to sleep. Hunger, happiness, energy, mood, coins, and level are all decided by ordinary Python. Nothing in this phase asks a language model what should happen.
 
-This is phase 2 of 6. The room from phase 1 is still there. Mochi now keeps a cupboard, sleeps over real time, and survives a restart in a SQLite file. The face still follows the mood the server calculated.
+This is phase 3 of 6. The room, the cupboard, and the save file are still there. Mochi can now speak, but only to phrase the mood the rules already chose. The default voice is an offline mock, so the game runs with no key and no network.
 
-![Mochi's room in phase 2](docs/screenshots/phase2.png)
+![Mochi chatting with the mock voice](docs/screenshots/phase3.png)
 
 ## Features
 
@@ -18,7 +18,7 @@ This is phase 2 of 6. The room from phase 1 is still there. Mochi now keeps a cu
 - Play is a short game of catching treats. The server caps the score and the coin payout.
 - Sleep restores energy over time and blocks care until the pet wakes. A full bar wakes them.
 - SQLite stores the pet, the catalogue, the cupboard, and an event log. A restart catches decay up from the saved timestamp.
-- Activities and Chat still open a "coming soon" note.
+- Chat opens a speech-bubble panel. `POST /api/chat` asks the selected voice to phrase the current state. The reply cannot change meters, coins, xp, or the cupboard. Activities is still a note.
 
 **From phase 1, still true**
 
@@ -29,7 +29,7 @@ This is phase 2 of 6. The room from phase 1 is still there. Mochi now keeps a cu
 | Phase | What it adds |
 | --- | --- |
 | 2 | Done in this branch: items, shop, sleep, a capped catch game, SQLite |
-| 3 | Personality chat. The model may only be Gemini's free tier, Groq's free tier, or local Ollama. It speaks the mood. It does not choose it |
+| 3 | Done in this branch: personality chat. Mock by default. Gemini free tier, Groq free tier, or local Ollama when you opt in |
 | 4 | Memory of recent care, so chat can refer to what you actually did |
 | 5 | A slow shift in tone as you look after the pet. The meters stay with the rules |
 | 6 | Polish: feel, accessibility, and the rough edges this first room still has |
@@ -43,7 +43,7 @@ There is a hard rule for every phase: no paid services. OpenAI is not a provider
 - Tests: pytest and FastAPI's `TestClient` (this Starlette release uses `httpx2`; `httpx` is pinned as well).
 - Lint: ruff.
 - Persistence: SQLite, through the standard-library `sqlite3` module. The file is `data/pet.sqlite3` unless `PET_AI_DB` is set.
-- Language model: not yet. The folders and the allow-list are already there so phase 3 has an obvious home.
+- Language model: optional. `httpx` calls Gemini's free tier, Groq's free tier, or a local Ollama server. The default provider is `mock`, which is deterministic and offline. OpenAI is refused.
 
 ## Architecture
 
@@ -55,7 +55,7 @@ flowchart TB
     Room[Room, pet, and HUD]
   end
   subgraph api [FastAPI]
-    Routes["GET /api/state and POST /api/action"]
+    Routes["state, actions, and POST /api/chat"]
     Store[SQLite pet, inventory, log]
   end
   subgraph rules [Pure Python]
@@ -65,11 +65,12 @@ flowchart TB
   Routes --> Store
   Store --> Logic
   Routes --> Logic
+  Routes -.->|speaks only| Voice[mock, Gemini, Groq, or Ollama]
 ```
 
 Decay uses the server clock. The day, evening, and night tint uses the clock on your computer. Those are different on purpose: one is a game rule, the other is the light in the room.
 
-A longer explanation, including why the rules stay out of any future model, is in [docs/architecture.md](docs/architecture.md). The phase 1 tour is [docs/learning/phase-01.md](docs/learning/phase-01.md). The database, the shop, and the reward caps are in [docs/learning/phase-02.md](docs/learning/phase-02.md).
+A longer explanation, including why the rules stay out of any future model, is in [docs/architecture.md](docs/architecture.md). The phase 1 tour is [docs/learning/phase-01.md](docs/learning/phase-01.md). The database, the shop, and the reward caps are in [docs/learning/phase-02.md](docs/learning/phase-02.md). Chat is in [docs/learning/phase-03.md](docs/learning/phase-03.md).
 
 ## Setup
 
@@ -119,9 +120,65 @@ ruff format --check .
 
 The tests do not open a port, do not call the network, and do not need a key. `pytest` covers the rules, the HTTP API, the provider allow-list, and a check that the browser scripts do not build HTML from data.
 
+## Chat providers
+
+Chat works out of the box. Leave `LLM_PROVIDER` unset, or set it to `mock`. No key is required.
+
+The server does not read `.env` for you. Export the variables in the same shell that starts Uvicorn.
+
+### Gemini free tier
+
+1. Open [Google AI Studio](https://aistudio.google.com/apikey) and sign in with a Google account.
+2. Create an API key. The free tier is enough. Do not add a billing account for this project.
+3. In the shell:
+
+```bash
+export LLM_PROVIDER=gemini
+export GEMINI_API_KEY=your-key-here
+export GEMINI_MODEL=gemini-2.5-flash
+uvicorn backend.main:app --reload
+```
+
+`GEMINI_MODEL` is optional. The default is `gemini-2.5-flash`.
+
+### Groq free tier
+
+1. Open [Groq console keys](https://console.groq.com/keys) and create a free account.
+2. Create an API key.
+3. In the shell:
+
+```bash
+export LLM_PROVIDER=groq
+export GROQ_API_KEY=your-key-here
+export GROQ_MODEL=llama-3.1-8b-instant
+uvicorn backend.main:app --reload
+```
+
+`GROQ_MODEL` is optional. The default is `llama-3.1-8b-instant`.
+
+### Ollama, on your machine
+
+1. Install Ollama from [ollama.com/download](https://ollama.com/download).
+2. Pull a small model and leave Ollama running:
+
+```bash
+ollama pull llama3.2
+```
+
+3. Point the game at it. There is no key.
+
+```bash
+export LLM_PROVIDER=ollama
+export OLLAMA_HOST=http://127.0.0.1:11434
+export OLLAMA_MODEL=llama3.2
+uvicorn backend.main:app --reload
+```
+
+If the chosen provider times out or has no key, Mochi answers with a fixed line instead of a stack trace. The meters do not move because of that failure.
+
 ## Status
 
-Phase 2 of 6. The room, the cupboard, the shop, sleep, and the catch game are playable, and they persist. Activities, chat, memory, and personality are not built.
+Phase 3 of 6. The room, the cupboard, sleep, and chat are playable. Chat defaults to the offline mock. Activities, memory, and personality evolution are not built.
 
 ## Licence
 

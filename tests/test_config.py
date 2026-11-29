@@ -14,6 +14,7 @@ from backend.config import llm_provider_or_none
         ("gemini", "gemini"),
         ("groq", "groq"),
         ("ollama", "ollama"),
+        ("mock", "mock"),
         (" Gemini ", "gemini"),
         ("OLLAMA", "ollama"),
     ],
