@@ -27,8 +27,11 @@ from backend.game_logic import (
     xp_into_level,
     xp_span_for_level,
 )
+from backend.llm.chat import RateLimited, reply_to_player
 from backend.models import (
     ActionRequest,
+    ChatOut,
+    ChatRequest,
     EventOut,
     InventoryItemOut,
     PetStateOut,
@@ -85,6 +88,18 @@ def _guard(fn):
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
+def _server_time_of_day() -> str:
+    """Fallback when the browser does not send the window's phase."""
+    from datetime import UTC, datetime
+
+    hour = datetime.now(UTC).hour
+    if hour >= 20 or hour < 6:
+        return "night"
+    if hour >= 17:
+        return "evening"
+    return "day"
+
+
 def _index_file() -> Path:
     index = FRONTEND_DIR / "index.html"
     if not index.is_file():
@@ -95,11 +110,11 @@ def _index_file() -> Path:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Pet AI",
-        version="0.2.0",
+        version="0.3.0",
         description=(
             "A cosy virtual pet. Hunger, happiness, energy, mood, coins, "
-            "and level are decided by code. Phase 2 stores them in SQLite. "
-            "There is still no language model."
+            "and level are decided by code. Chat may only phrase that state. "
+            "The default voice is an offline mock."
         ),
     )
 
@@ -145,6 +160,19 @@ def create_app() -> FastAPI:
     def purchase(body: ShopRequest) -> PetStateOut:
         """Spend coins on one item. Real money is not a thing here."""
         return _guard(lambda: _public(buy(body.item_id)))
+
+    @app.post("/api/chat", response_model=ChatOut)
+    def chat(body: ChatRequest, request: Request) -> ChatOut:
+        """Speak the current pet. The reply is not applied to the game."""
+        host = request.client.host if request.client is not None else "local"
+        when = body.time_of_day or _server_time_of_day()
+        try:
+            turn = reply_to_player(body.message, when, host)
+        except RateLimited as exc:
+            raise HTTPException(status_code=429, detail=exc.detail) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return ChatOut(reply=turn.reply, provider=turn.provider, fallback=turn.fallback)
 
     @app.get("/api/events", response_model=list[EventOut])
     def read_events(limit: int = 20) -> list[EventOut]:
