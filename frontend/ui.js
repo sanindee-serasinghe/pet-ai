@@ -16,10 +16,6 @@ const SOON = {
     title: "Activities",
     copy: "Walks are still being sketched. Play already catches treats, and the server decides the coins.",
   },
-  chat: {
-    title: "Chat",
-    copy: "Chat is quiet on purpose. In phase 3 a free language model may speak the mood, but the rules will still decide it.",
-  },
 };
 
 let speechTimer = 0;
