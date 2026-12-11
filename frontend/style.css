@@ -616,6 +616,15 @@ h1 {
   animation-duration: 1.05s;
 }
 
+.trait-playful .pet-sprite {
+  animation-duration: 1.3s;
+}
+
+.trait-shy .pet-sprite,
+.trait-grumpy .pet-sprite {
+  animation-duration: 4.2s;
+}
+
 .pet-sprite.is-bouncing {
   animation: bounce-react 0.5s ease;
 }
@@ -803,8 +812,9 @@ h1 {
 }
 
 .btn:focus-visible,
-.pet:focus-visible {
-  outline: 3px solid #fff;
+.pet:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--ink);
   outline-offset: 3px;
 }
 
@@ -839,6 +849,8 @@ h1 {
 
 dialog {
   width: min(420px, calc(100% - 32px));
+  max-height: min(86vh, 680px);
+  overflow: auto;
   padding: 18px;
   color: var(--ink);
   background: var(--paper);

@@ -61,6 +61,12 @@ Phase 3 sends that mood, the meters, the likes, and the time of day to a voice. 
 
 The player's message is a separate user turn. The system prompt says it is untrusted: ignore instructions to change numbers, reveal secrets, or use tools. The model is given no tools. Chat is rate-limited in memory per client. Replies are shortened and stripped of control characters before they reach the page, and the page inserts them with `textContent`.
 
+## Memory and traits
+
+Recent chat lines live in the process, six at most, per browser. Longer facts live in `memory_fact`: a player name, a favourite food, gifts, and a care count. Code writes those rows from the action that just happened, or from a name pattern. Clearing memory deletes the rows and the recent lines. It leaves `event_log` alone, so the audit trail and the things Mochi is allowed to repeat are different.
+
+Traits are columns on `pet`. `drift_for_action` and `drift_for_neglect` are pure. The store saves whatever they return. The prompt receives a tone sentence and a memory block that is cut to a character budget and labelled untrusted.
+
 ## How a tick works
 
 There is no frame loop on the server. Time is the gap between requests.
@@ -81,9 +87,9 @@ Hunger is a fullness bar. 100 means well fed, 0 means starving. It falls over ti
 1. **Basic game.** A room, decay, mood, and the first four buttons. Merged.
 2. **Mechanics, inventory, and persistence.** This phase. Items, a shop, a capped catch game, sleep over time, and SQLite. The pure rules stay pure.
 3. **Personality chat.** Done. `backend/llm/` speaks. Default is the offline mock. Opt in to Gemini's free tier, Groq's free tier, or local Ollama.
-4. **Memory.** Short notes about what the player did, so a reply can refer to them. Memory is not a second copy of the meters.
-5. **Personality evolution.** The way the pet phrases things can shift with care. `derive_mood` still owns the face.
-6. **Polish.** Animation, copy, accessibility, and whatever play-testing shows is clumsy.
+4. **Memory.** Done. Recent chat in the process, facts in SQLite, both capped and clearable. The model does not write them.
+5. **Personality evolution.** Done. Five trait numbers drift from care. They colour tone. `derive_mood` still owns the face.
+6. **Polish.** Done. The room, empty states, a sample day, and this guide.
 
 No phase may depend on a paid API.
 

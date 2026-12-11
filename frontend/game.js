@@ -7,7 +7,7 @@
  */
 
 import { bindChat } from "./chat.js";
-import { applyMood, lineForMood, lineForNote, moodLabel, playBounce } from "./pet.js";
+import { applyMood, applyTrait, lineForMood, lineForNote, moodLabel, playBounce } from "./pet.js";
 import {
   addItemRow,
   addNote,
@@ -75,7 +75,9 @@ function paint(state) {
   if (!state) {
     return;
   }
-  const mood = applyMood(document.getElementById("pet"), state.mood);
+  const pet = document.getElementById("pet");
+  const mood = applyMood(pet, state.mood);
+  applyTrait(pet, state.tone);
   const label = moodLabel(mood);
   renderHud(state, label);
   const name = document.getElementById("pet-name").textContent;
@@ -300,6 +302,9 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     refresh();
   }
+});
+document.addEventListener("pet-refresh", () => {
+  refresh();
 });
 refresh();
 window.setInterval(refresh, POLL_MS);

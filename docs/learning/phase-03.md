@@ -29,7 +29,7 @@ All three HTTP providers use `httpx`, which was already pinned. There is no new 
 
 ### `backend/llm/chat.py`
 
-`reply_to_player` is the turn.
+`reply_to_player`, imported by the HTTP route from this module, is the turn.
 
 1. The in-memory rate limit allows 6 messages per client per minute. The seventh raises `RateLimited`, which the route turns into HTTP 429.
 2. `snapshot()` reads the pet. With a frozen clock the numbers do not move. With a live clock this is the same tick as a poll.

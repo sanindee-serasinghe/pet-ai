@@ -1,10 +1,16 @@
 # Pet AI
 
-Pet AI is a small, cosy virtual pet that runs in the browser. You look after Mochi in a single room: feed them, play, give them a pat, or send them to sleep. Hunger, happiness, energy, mood, coins, and level are all decided by ordinary Python. Nothing in this phase asks a language model what should happen.
+Pet AI is a small, cosy virtual pet that runs in the browser. You look after Mochi in a single room: feed them, play, give them a pat, or send them to sleep. Hunger, happiness, energy, mood, coins, level, memory, and traits are all decided by ordinary Python. A language model, when one is used at all, only phrases the state the rules already chose.
 
-This is phase 3 of 6. The room, the cupboard, and the save file are still there. Mochi can now speak, but only to phrase the mood the rules already chose. The default voice is an offline mock, so the game runs with no key and no network.
+This is the finished game, phase 6 of 6. Mochi has a room, a cupboard, a save file, a voice, a memory, and a personality that drifts with care. The default voice is an offline mock, so the game runs with no key and no network.
 
-![Mochi chatting with the mock voice](docs/screenshots/phase3.png)
+![What Mochi remembers, and the trait numbers](docs/screenshots/phase4.png)
+
+![A mock reply, then Forget](docs/screenshots/phase5.png)
+
+![The room after Sample day](docs/screenshots/phase6.png)
+
+Earlier pictures: [phase 1](docs/screenshots/phase1.png), [phase 2](docs/screenshots/phase2.png), [phase 3](docs/screenshots/phase3.png).
 
 ## Features
 
@@ -18,7 +24,10 @@ This is phase 3 of 6. The room, the cupboard, and the save file are still there.
 - Play is a short game of catching treats. The server caps the score and the coin payout.
 - Sleep restores energy over time and blocks care until the pet wakes. A full bar wakes them.
 - SQLite stores the pet, the catalogue, the cupboard, and an event log. A restart catches decay up from the saved timestamp.
-- Chat opens a speech-bubble panel. `POST /api/chat` asks the selected voice to phrase the current state. The reply cannot change meters, coins, xp, or the cupboard. Activities is still a note.
+- Chat opens a speech-bubble panel. `POST /api/chat` asks the selected voice to phrase the current state. The reply cannot change meters, coins, xp, inventory, memory, or traits.
+- Memory: the last few chat lines stay in the process, and longer facts (a name you gave, a favourite food, gifts, a care count) are stored in SQLite by deterministic rules. You can read them and clear them. The event log is kept when you clear memory.
+- Personality: playful, shy, curious, affectionate, and grumpy drift a little with care and with long absences. They colour the prompt and the idle bob. They do not choose the mood.
+- Sample day loads a known room for a first look. Activities is still only a note.
 
 **From phase 1, still true**
 
@@ -30,9 +39,9 @@ This is phase 3 of 6. The room, the cupboard, and the save file are still there.
 | --- | --- |
 | 2 | Done in this branch: items, shop, sleep, a capped catch game, SQLite |
 | 3 | Done in this branch: personality chat. Mock by default. Gemini free tier, Groq free tier, or local Ollama when you opt in |
-| 4 | Memory of recent care, so chat can refer to what you actually did |
-| 5 | A slow shift in tone as you look after the pet. The meters stay with the rules |
-| 6 | Polish: feel, accessibility, and the rough edges this first room still has |
+| 4 | Done: short-term chat memory and long-term facts in SQLite, with a clear button |
+| 5 | Done: traits that drift from care and shape tone, not meters |
+| 6 | Done: polish, a sample day, and this finished guide |
 
 There is a hard rule for every phase: no paid services. OpenAI is not a provider this project will use.
 
@@ -55,11 +64,11 @@ flowchart TB
     Room[Room, pet, and HUD]
   end
   subgraph api [FastAPI]
-    Routes["state, actions, and POST /api/chat"]
-    Store[SQLite pet, inventory, log]
+    Routes["state, actions, memory, and chat"]
+    Store[SQLite pet, facts, traits, log]
   end
   subgraph rules [Pure Python]
-    Logic[game_logic.py]
+    Logic["needs, trait drift, memory extract"]
   end
   Room -->|"poll and actions"| Routes
   Routes --> Store
@@ -70,7 +79,7 @@ flowchart TB
 
 Decay uses the server clock. The day, evening, and night tint uses the clock on your computer. Those are different on purpose: one is a game rule, the other is the light in the room.
 
-A longer explanation, including why the rules stay out of any future model, is in [docs/architecture.md](docs/architecture.md). The phase 1 tour is [docs/learning/phase-01.md](docs/learning/phase-01.md). The database, the shop, and the reward caps are in [docs/learning/phase-02.md](docs/learning/phase-02.md). Chat is in [docs/learning/phase-03.md](docs/learning/phase-03.md).
+A longer explanation, including why the rules stay out of any future model, is in [docs/architecture.md](docs/architecture.md). The phase 1 tour is [docs/learning/phase-01.md](docs/learning/phase-01.md). The database, the shop, and the reward caps are in [docs/learning/phase-02.md](docs/learning/phase-02.md). Chat is in [docs/learning/phase-03.md](docs/learning/phase-03.md). Memory, traits, and polish are in [docs/learning/phases-04-06.md](docs/learning/phases-04-06.md).
 
 ## Setup
 
@@ -176,9 +185,23 @@ uvicorn backend.main:app --reload
 
 If the chosen provider times out or has no key, Mochi answers with a fixed line instead of a stack trace. The meters do not move because of that failure.
 
+## How memory and personality work
+
+Short-term memory is the last few lines of this visit, kept in the process and capped. Long-term memory is a small SQLite table of facts written by code: a name from "my name is …" or "call me …", the last liked food, gifts, and a care count. The model never inserts a row. Those facts, plus the recent lines, are copied into the prompt under a character budget and labelled as untrusted data. Clear memory deletes the facts and the recent lines. It does not delete the event log.
+
+Traits are five numbers from 0 to 100. Play, pets, meals, gifts, sleep, and a long absence move them by fixed amounts, then they are clamped and saved. The highest one becomes the tone sentence in the prompt and a CSS class on the pet. Mood is still derived from the meters.
+
+## Security notes for the voice
+
+The player's message is a separate user turn. The system prompt tells the model that message, and anything remembered from it, is untrusted. The model has no tools and is not shown secrets. Replies are trimmed and placed in the page with `textContent`. Provider keys stay in environment variables and in HTTP headers, not in the prompt and not in git. A disallowed provider name is rejected. A failed call becomes a fixed line. Chat does not call the action or shop routes.
+
+## Future work
+
+Walks and other activities, richer memory than the four fact kinds, and a slower personality that a later project could study. This repository stops at a complete small game.
+
 ## Status
 
-Phase 3 of 6. The room, the cupboard, sleep, and chat are playable. Chat defaults to the offline mock. Activities, memory, and personality evolution are not built.
+Complete, 6 of 6. The default path needs no key. Activities beyond the catch game are the main thing left on purpose.
 
 ## Licence
 
