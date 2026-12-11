@@ -34,14 +34,20 @@ from backend.models import (
     ChatRequest,
     EventOut,
     InventoryItemOut,
+    MemoryFactOut,
+    MemoryOut,
     PetStateOut,
     ShopItemOut,
     ShopRequest,
+    TraitsOut,
 )
 from backend.state import (
     PetSnapshot,
     RuleBroken,
     buy,
+    clear_memory,
+    load_demo,
+    memory_lines,
     perform,
     recent_events,
     shop_list,
@@ -77,6 +83,9 @@ def _public(snap: PetSnapshot) -> PetStateOut:
             )
             for item in snap.inventory
         ],
+        traits=TraitsOut(**snap.traits),
+        tone=snap.tone,
+        trait_note=snap.trait_note,
         server_time=snap.server_time,
     )
 
@@ -173,6 +182,28 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return ChatOut(reply=turn.reply, provider=turn.provider, fallback=turn.fallback)
+
+    @app.get("/api/memory", response_model=MemoryOut)
+    def read_memory(request: Request) -> MemoryOut:
+        """Facts and recent chat Mochi may repeat. The player can clear them."""
+        host = request.client.host if request.client is not None else "local"
+        facts, recent = memory_lines(host)
+        return MemoryOut(
+            facts=[MemoryFactOut(kind=fact.kind, text=fact.line()) for fact in facts],
+            recent=recent,
+        )
+
+    @app.delete("/api/memory", response_model=MemoryOut)
+    def forget_memory(request: Request) -> MemoryOut:
+        """Drop saved facts and this browser's recent chat. The event log stays."""
+        host = request.client.host if request.client is not None else "local"
+        clear_memory(host)
+        return MemoryOut(facts=[], recent=[])
+
+    @app.post("/api/demo", response_model=PetStateOut)
+    def demo_room() -> PetStateOut:
+        """Load a sample afternoon. It replaces the current pet on this machine."""
+        return _public(load_demo())
 
     @app.get("/api/events", response_model=list[EventOut])
     def read_events(limit: int = 20) -> list[EventOut]:

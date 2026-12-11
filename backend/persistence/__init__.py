@@ -10,9 +10,12 @@ interesting. The choice is written up in ``docs/learning/phase-02.md``.
 """
 
 from backend.persistence.sqlite_store import (
+    care_count,
+    clear_facts,
     connect,
     ensure_ready,
     list_events,
+    list_facts,
     list_inventory,
     list_shop,
     load_item,
@@ -20,13 +23,17 @@ from backend.persistence.sqlite_store import (
     quantity_of,
     save_pet,
     set_quantity,
+    upsert_fact,
     write_event,
 )
 
 __all__ = [
+    "care_count",
+    "clear_facts",
     "connect",
     "ensure_ready",
     "list_events",
+    "list_facts",
     "list_inventory",
     "list_shop",
     "load_item",
@@ -34,5 +41,6 @@ __all__ = [
     "quantity_of",
     "save_pet",
     "set_quantity",
+    "upsert_fact",
     "write_event",
 ]

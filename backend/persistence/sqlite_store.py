@@ -1,8 +1,7 @@
 """Create the database if it is missing, then read and write rows.
 
-Schema version 1 is the whole phase 2 model. A later change adds another
-``(version, sql)`` pair and runs it once. There is no separate migration
-tool, because the schema is still one step.
+Schema version 1 is the pet, the catalogue, the cupboard, and the event log.
+Version 2 adds trait columns and a memory table. Each version runs once.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from backend.game_logic import (
     START_HUNGER,
     START_XP,
 )
+from backend.personality.traits import TRAITS
 
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS pet (
@@ -88,6 +88,8 @@ class PetRow:
     last_item_id: str | None
     likes: frozenset[str]
     dislikes: frozenset[str]
+    traits: dict[str, int]
+    trait_note: str
 
 
 @dataclass(frozen=True)
@@ -153,11 +155,61 @@ def _version(conn: sqlite3.Connection) -> int:
     return int(row["version"])
 
 
+def _migrate_v2(conn: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(pet)")}
+    alters = (
+        (
+            "trait_playful",
+            "ALTER TABLE pet ADD COLUMN trait_playful REAL NOT NULL DEFAULT 40",
+        ),
+        (
+            "trait_shy",
+            "ALTER TABLE pet ADD COLUMN trait_shy REAL NOT NULL DEFAULT 40",
+        ),
+        (
+            "trait_curious",
+            "ALTER TABLE pet ADD COLUMN trait_curious REAL NOT NULL DEFAULT 40",
+        ),
+        (
+            "trait_affectionate",
+            "ALTER TABLE pet ADD COLUMN trait_affectionate REAL NOT NULL DEFAULT 40",
+        ),
+        (
+            "trait_grumpy",
+            "ALTER TABLE pet ADD COLUMN trait_grumpy REAL NOT NULL DEFAULT 40",
+        ),
+        (
+            "trait_note",
+            "ALTER TABLE pet ADD COLUMN trait_note TEXT NOT NULL DEFAULT ''",
+        ),
+    )
+    for name, sql in alters:
+        if name not in columns:
+            conn.execute(sql)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS memory_fact (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            fact_key TEXT NOT NULL,
+            value TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (kind, fact_key)
+        )
+        """
+    )
+
+
 def ensure_ready(conn: sqlite3.Connection, now: datetime) -> None:
     """Create tables and the starting pet when the file is new."""
-    if _version(conn) < 1:
+    version = _version(conn)
+    if version < 1:
         conn.executescript(SCHEMA_V1)
         conn.execute("INSERT INTO schema_version (version) VALUES (1)")
+        version = 1
+    if version < 2:
+        _migrate_v2(conn)
+        conn.execute("UPDATE schema_version SET version = 2")
     _seed_items(conn)
     _seed_pet(conn, now)
     conn.commit()
@@ -259,6 +311,8 @@ def load_pet(conn: sqlite3.Connection) -> PetRow:
         last_item_id=row["last_item_id"],
         likes=_split_ids(row["likes"]),
         dislikes=_split_ids(row["dislikes"]),
+        traits={name: int(row[f"trait_{name}"]) for name in TRAITS},
+        trait_note=row["trait_note"] or "",
     )
 
 
@@ -268,7 +322,9 @@ def save_pet(conn: sqlite3.Connection, pet: PetRow) -> None:
         UPDATE pet SET
             name = ?, xp = ?, coins = ?, hunger = ?, happiness = ?, energy = ?,
             asleep = ?, last_tick = ?, last_action = ?, last_note = ?,
-            last_item_id = ?, likes = ?, dislikes = ?
+            last_item_id = ?, likes = ?, dislikes = ?,
+            trait_playful = ?, trait_shy = ?, trait_curious = ?,
+            trait_affectionate = ?, trait_grumpy = ?, trait_note = ?
         WHERE id = 1
         """,
         (
@@ -285,6 +341,12 @@ def save_pet(conn: sqlite3.Connection, pet: PetRow) -> None:
             pet.last_item_id,
             _join_ids(pet.likes),
             _join_ids(pet.dislikes),
+            pet.traits.get("playful", 40),
+            pet.traits.get("shy", 40),
+            pet.traits.get("curious", 40),
+            pet.traits.get("affectionate", 40),
+            pet.traits.get("grumpy", 40),
+            pet.trait_note,
         ),
     )
 
@@ -416,3 +478,56 @@ def list_events(conn: sqlite3.Connection, limit: int) -> list[EventRow]:
         )
         for row in rows
     ]
+
+
+@dataclass(frozen=True)
+class FactRow:
+    kind: str
+    key: str
+    value: str
+
+
+def upsert_fact(
+    conn: sqlite3.Connection,
+    *,
+    kind: str,
+    key: str,
+    value: str,
+    now: datetime,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO memory_fact (kind, fact_key, value, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (kind, fact_key) DO UPDATE SET
+            value = excluded.value,
+            created_at = excluded.created_at
+        """,
+        (kind, key, value, _iso(now)),
+    )
+
+
+def list_facts(conn: sqlite3.Connection) -> list[FactRow]:
+    rows = conn.execute(
+        "SELECT kind, fact_key, value FROM memory_fact ORDER BY id"
+    ).fetchall()
+    found = []
+    for row in rows:
+        found.append(FactRow(kind=row["kind"], key=row["fact_key"], value=row["value"]))
+    return found
+
+
+def clear_facts(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM memory_fact")
+
+
+def care_count(conn: sqlite3.Connection) -> int:
+    row = conn.execute(
+        "SELECT value FROM memory_fact WHERE kind = 'care_count' AND fact_key = 'count'"
+    ).fetchone()
+    if row is None:
+        return 0
+    try:
+        return int(row["value"])
+    except ValueError:
+        return 0

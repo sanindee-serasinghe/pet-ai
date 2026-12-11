@@ -80,6 +80,24 @@ class ChatRequest(BaseModel):
         return self
 
 
+class TraitsOut(BaseModel):
+    playful: int = Field(ge=0, le=100)
+    shy: int = Field(ge=0, le=100)
+    curious: int = Field(ge=0, le=100)
+    affectionate: int = Field(ge=0, le=100)
+    grumpy: int = Field(ge=0, le=100)
+
+
+class MemoryFactOut(BaseModel):
+    kind: str
+    text: str
+
+
+class MemoryOut(BaseModel):
+    facts: list[MemoryFactOut]
+    recent: list[str]
+
+
 class ChatOut(BaseModel):
     """A spoken line. ``fallback`` means the provider was not used."""
 
@@ -121,6 +139,9 @@ class PetStateOut(BaseModel):
     last_note: str | None = None
     last_item_id: str | None = None
     inventory: list[InventoryItemOut]
+    traits: TraitsOut
+    tone: str
+    trait_note: str = ""
     server_time: datetime = Field(
         description=(
             "UTC time used for decay. Day and night on screen use the browser clock."

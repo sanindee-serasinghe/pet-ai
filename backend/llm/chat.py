@@ -13,10 +13,9 @@ from dataclasses import dataclass
 from threading import Lock
 
 from backend.config import selected_llm_provider
-from backend.game_logic import displayed_mood, level_for_xp, present_need
-from backend.llm.prompt import VoiceFacts, build_system_prompt, fallback_line
+from backend.llm.prompt import build_system_prompt, fallback_line
 from backend.llm.providers import ProviderError, build_provider
-from backend.state import snapshot
+from backend.state import note_chat, voice_context
 
 MAX_REPLY_CHARS = 280
 RATE_LIMIT = 6
@@ -71,28 +70,11 @@ def clean_reply(text: str) -> str:
     return cleaned
 
 
-def _facts(time_of_day: str) -> VoiceFacts:
-    snap = snapshot()
-    mood = "sleepy" if snap.asleep else displayed_mood(snap.needs)
-    return VoiceFacts(
-        name=snap.name,
-        mood=mood,
-        hunger=present_need(snap.needs.hunger),
-        happiness=present_need(snap.needs.happiness),
-        energy=present_need(snap.needs.energy),
-        level=level_for_xp(snap.xp),
-        asleep=snap.asleep,
-        likes=snap.likes,
-        dislikes=snap.dislikes,
-        time_of_day=time_of_day,
-    )
-
-
 def reply_to_player(message: str, time_of_day: str, client_key: str) -> ChatTurn:
     """Speak the current pet. Provider failures become a fixed line."""
     if not allow_message(client_key):
         raise RateLimited("I've chattered enough for a minute. Sit with me?")
-    facts = _facts(time_of_day)
+    facts = voice_context(client_key, time_of_day)
     system = build_system_prompt(facts)
     provider_name = selected_llm_provider()
     try:
@@ -100,10 +82,9 @@ def reply_to_player(message: str, time_of_day: str, client_key: str) -> ChatTurn
         text = clean_reply(provider.complete(system, message))
         if not text:
             raise ProviderError("empty reply")
+        fallback = False
     except (ProviderError, OSError, TimeoutError):
-        return ChatTurn(
-            reply=fallback_line(facts.mood),
-            provider=provider_name,
-            fallback=True,
-        )
-    return ChatTurn(reply=text, provider=provider_name, fallback=False)
+        text = fallback_line(facts.mood)
+        fallback = True
+    note_chat(client_key, message, text)
+    return ChatTurn(reply=text, provider=provider_name, fallback=fallback)

@@ -27,12 +27,31 @@ from backend.game_logic import (
     apply_item,
     apply_time,
     describe_event,
+    displayed_mood,
+    level_for_xp,
+    present_need,
     resolve_play,
 )
+from backend.llm.prompt import VoiceFacts
+from backend.memory.extract import (
+    Fact,
+    extract_player_name,
+    fact_for_care,
+    render_memory,
+)
+from backend.memory.session import (
+    clear_client,
+    recent_turns,
+    remember_exchange,
+    reset_sessions,
+)
 from backend.persistence import (
+    care_count,
+    clear_facts,
     connect,
     ensure_ready,
     list_events,
+    list_facts,
     list_inventory,
     list_shop,
     load_item,
@@ -40,9 +59,16 @@ from backend.persistence import (
     quantity_of,
     save_pet,
     set_quantity,
+    upsert_fact,
     write_event,
 )
 from backend.persistence.sqlite_store import EventRow, PetRow, ShopRow, StockRow
+from backend.personality.traits import (
+    dominant_trait,
+    drift_for_action,
+    drift_for_neglect,
+    tone_line,
+)
 
 _lock = Lock()
 
@@ -108,6 +134,9 @@ class PetSnapshot:
     inventory: tuple[InventoryItem, ...]
     likes: tuple[str, ...]
     dislikes: tuple[str, ...]
+    traits: dict[str, int]
+    trait_note: str
+    tone: str
 
 
 def _now() -> datetime:
@@ -129,8 +158,13 @@ def _advance(pet: PetRow, now: datetime) -> bool:
     elapsed = (now - pet.last_tick).total_seconds()
     if elapsed <= 0:
         return False
-    needs = apply_time(_needs(pet), elapsed, asleep=pet.asleep)
+    asleep = pet.asleep
+    needs = apply_time(_needs(pet), elapsed, asleep=asleep)
     _write_needs(pet, needs)
+    shift = drift_for_neglect(pet.traits, elapsed, asleep=asleep)
+    pet.traits = shift.traits
+    if shift.note != "no change":
+        pet.trait_note = shift.note
     pet.last_tick = now
     if pet.asleep and pet.energy >= 100:
         pet.asleep = False
@@ -185,6 +219,9 @@ def _snapshot(conn, pet: PetRow, now: datetime) -> PetSnapshot:
         inventory=_inventory(conn, pet),
         likes=_taste_names(pet.likes),
         dislikes=_taste_names(pet.dislikes),
+        traits=dict(pet.traits),
+        trait_note=pet.trait_note,
+        tone=dominant_trait(pet.traits),
     )
 
 
@@ -217,6 +254,20 @@ def _remember(
             score=score,
         ),
     )
+
+
+def _grow_from_care(conn, pet: PetRow, now: datetime, item: ItemDef | None) -> None:
+    """Traits and memories follow the action. The model is not involved."""
+    kind = pet.last_action or ""
+    shift = drift_for_action(pet.traits, kind, pet.last_note)
+    pet.traits = shift.traits
+    pet.trait_note = shift.note
+    count = care_count(conn)
+    if kind in {"feed", "play", "pet", "gift"}:
+        count += 1
+    item_name = None if item is None else item.name
+    for fact in fact_for_care(kind, item_name, pet.last_note, count):
+        upsert_fact(conn, kind=fact.kind, key=fact.key, value=fact.value, now=now)
 
 
 def _require_awake(pet: PetRow) -> None:
@@ -317,6 +368,7 @@ def _apply(
         coins_before=coins_before,
         xp_before=xp_before,
     )
+    _grow_from_care(conn, pet, pet.last_tick, item)
 
 
 def _session(mutator):
@@ -489,7 +541,111 @@ def reset_for_tests(
         pet.last_action = None
         pet.last_note = None
         pet.last_item_id = None
+        pet.trait_note = ""
         save_pet(conn, pet)
         conn.commit()
     finally:
         conn.close()
+    reset_sessions()
+
+
+def _open():
+    now = _now()
+    conn = connect(database_path())
+    ensure_ready(conn, now)
+    return conn, now
+
+
+def saved_facts() -> list[Fact]:
+    with _lock:
+        conn, _now_unused = _open()
+        del _now_unused
+        try:
+            return [Fact(row.kind, row.key, row.value) for row in list_facts(conn)]
+        finally:
+            conn.close()
+
+
+def voice_context(client_key: str, time_of_day: str) -> VoiceFacts:
+    """Facts for one spoken reply. Reading them ticks the clock, nothing else."""
+    snap = snapshot()
+    mood = "sleepy" if snap.asleep else displayed_mood(snap.needs)
+    memories = render_memory(saved_facts(), recent_turns(client_key))
+    return VoiceFacts(
+        name=snap.name,
+        mood=mood,
+        hunger=present_need(snap.needs.hunger),
+        happiness=present_need(snap.needs.happiness),
+        energy=present_need(snap.needs.energy),
+        level=level_for_xp(snap.xp),
+        asleep=snap.asleep,
+        likes=snap.likes,
+        dislikes=snap.dislikes,
+        time_of_day=time_of_day,
+        memories=memories,
+        tone=tone_line(snap.traits),
+    )
+
+
+def note_chat(client_key: str, message: str, reply: str) -> None:
+    """Store a short exchange and, if the words match, a player name."""
+    remember_exchange(client_key, message, reply)
+    name = extract_player_name(message)
+    if name is None:
+        return
+    with _lock:
+        conn, now = _open()
+        try:
+            upsert_fact(conn, kind="player_name", key="name", value=name, now=now)
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def memory_lines(client_key: str) -> tuple[list[Fact], list[str]]:
+    facts = saved_facts()
+    recent = [f"{turn.role}: {turn.text}" for turn in recent_turns(client_key)]
+    return facts, recent
+
+
+def clear_memory(client_key: str) -> None:
+    """Drop saved facts and this client's recent chat. The event log stays."""
+    clear_client(client_key)
+    with _lock:
+        conn, _now_unused = _open()
+        del _now_unused
+        try:
+            clear_facts(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def load_demo() -> PetSnapshot:
+    """A known mid-game room for screenshots and first looks. Not a paid unlock."""
+    reset_for_tests(hunger=82, happiness=86, energy=74, coins=24, xp=22)
+    with _lock:
+        conn, now = _open()
+        try:
+            pet = load_pet(conn)
+            pet.traits = {
+                "playful": 58,
+                "shy": 34,
+                "curious": 46,
+                "affectionate": 55,
+                "grumpy": 28,
+            }
+            pet.trait_note = "sample day"
+            save_pet(conn, pet)
+            samples = (
+                ("player_name", "name", "Sam"),
+                ("favourite_food", "food", "Strawberry"),
+                ("gift", "Yarn ball", "Yarn ball"),
+                ("care_count", "count", "3"),
+            )
+            for kind, key, value in samples:
+                upsert_fact(conn, kind=kind, key=key, value=value, now=now)
+            conn.commit()
+        finally:
+            conn.close()
+    return snapshot()
