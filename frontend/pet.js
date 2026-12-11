@@ -78,6 +78,15 @@ export function lineForNote(note, itemId) {
   return ACTION_LINES[note] ?? "Okay!";
 }
 
+const TRAIT_NAMES = ["playful", "shy", "curious", "affectionate", "grumpy"];
+
+export function applyTrait(pet, tone) {
+  const chosen = TRAIT_NAMES.includes(tone) ? tone : "playful";
+  for (const name of TRAIT_NAMES) {
+    pet.classList.toggle(`trait-${name}`, name === chosen);
+  }
+}
+
 export function applyMood(pet, mood) {
   const safe = safeMood(mood);
   for (const name of MOODS) {

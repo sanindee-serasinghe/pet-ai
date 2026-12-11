@@ -198,7 +198,8 @@
       </section>
 
       <p id="status" class="status" role="status"></p>
-      <p class="phase-note">Phase 3 of 6 · chat only speaks the mood the rules already chose</p>
+      <p class="phase-note">Complete · 6 of 6 · the rules still own the numbers</p>
+      <button type="button" class="btn btn-tiny" id="load-demo">Sample day</button>
     </div>
 
     <dialog id="panel-dialog" aria-labelledby="panel-title">
@@ -207,10 +208,16 @@
       <button type="button" class="btn btn-feed" id="panel-close">Back to the room</button>
     </dialog>
 
-    <dialog id="chat-dialog" aria-labelledby="chat-title">
+    <dialog id="chat-dialog" aria-labelledby="chat-title" aria-describedby="memory-heading">
       <h2 id="chat-title">Chat</h2>
       <p id="chat-voice" class="item-meta">Voice: mock</p>
       <div id="chat-log" class="chat-log"></div>
+      <h3 id="memory-heading">Remembers</h3>
+      <div id="memory-list"></div>
+      <button type="button" class="btn btn-tiny" id="memory-clear">Forget</button>
+      <h3 id="trait-heading">Traits</h3>
+      <p id="trait-note" class="item-meta"></p>
+      <div id="trait-list"></div>
       <form id="chat-form" class="chat-form">
         <input id="chat-input" type="text" maxlength="240" autocomplete="off" aria-label="Say something to Mochi" />
         <button type="submit" class="btn btn-pet">Say it</button>
